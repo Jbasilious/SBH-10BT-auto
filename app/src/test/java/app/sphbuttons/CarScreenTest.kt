@@ -9,6 +9,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -352,5 +354,71 @@ class CarBarFoldTest {
         rule.setContent { CarTheme(true) { CarBarContent(app) } }
         rule.mainClock.advanceTimeBy(CarBar.FOLD_AFTER_MS * 3)
         rule.onNodeWithContentDescription("Navigation").assertExists()
+    }
+}
+
+/** In split screen the car screen is only a bar of buttons; renders at 90:10 in both orientations. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [37], qualifiers = "w411dp-h891dp-xxhdpi")
+class SplitBarRenderTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    private fun render(name: String, w: Int, h: Int, vertical: Boolean) {
+        AppState.tickerEnabled = false
+        val app = RuntimeEnvironment.getApplication()
+        TestReset.all()
+        TestData.apps(app)
+        TestData.music(app, true)
+        TestData.navigation()
+        TestData.messages(app)
+        rule.setContent {
+            CarTheme(true) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(w.dp, h.dp)) { SplitBar(app, vertical) }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Voice assistant").assertExists()
+        rule.onNodeWithContentDescription("Pause").assertExists()
+        rule.onNodeWithContentDescription("Music app").assertExists()
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val dir = File(System.getProperty("shots.dir", "build/shots")).apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun portraitTenth() = render("split_bar_port10", 411, 84, vertical = false)
+    @Test fun landscapeTenth() = render("split_rail_land10", 88, 390, vertical = true)
+    @Test fun portraitHalf() = render("split_bar_port50", 411, 420, vertical = false)
+}
+
+/** The car screen switches to the bar alone when Android puts it in split screen. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+class SplitScreenTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<CarActivity>()
+
+    @Test
+    fun onlyTheBarInSplitScreen() {
+        AppState.tickerEnabled = false
+        TestReset.all()
+        TestData.apps(RuntimeEnvironment.getApplication())
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Leave car screen").assertExists()
+        rule.runOnUiThread {
+            org.robolectric.Shadows.shadowOf(rule.activity).setInMultiWindowMode(true)
+            rule.activity.refreshWindowMode()
+        }
+        rule.waitForIdle()
+        assertEquals("upright phone: a horizontal bar", false, rule.activity.splitState.value)
+        rule.onNodeWithContentDescription("Leave car screen").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Music app").assertExists()
+        rule.runOnUiThread {
+            org.robolectric.Shadows.shadowOf(rule.activity).setInMultiWindowMode(false)
+            rule.activity.refreshWindowMode()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Leave car screen").assertExists()
     }
 }

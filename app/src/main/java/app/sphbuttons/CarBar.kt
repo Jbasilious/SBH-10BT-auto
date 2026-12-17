@@ -55,6 +55,7 @@ import app.sphbuttons.ui.CarTheme
 import app.sphbuttons.ui.observeApp
 
 /**
+ * Optional (off by default: the stereo's own buttons do most of this).
  * A Material 3 Expressive floating toolbar that stays on the edge of the screen over other apps
  * (Maps, Spotify...) while car mode is on: car screen, navigation, play/pause, phone, messages, and
  * the assistant as its floating action button. Uses the "display over other apps" permission.
@@ -72,7 +73,7 @@ object CarBar {
 
     @JvmStatic
     fun wanted(c: Context): Boolean = CarMode.active && !CarActivity.visible &&
-        Actions.prefs(c).getBoolean("car_bar", true) && Settings.canDrawOverlays(c)
+        Actions.prefs(c).getBoolean("car_bar", false) && Settings.canDrawOverlays(c)
 
     @JvmStatic
     fun showing(): Boolean = view != null
@@ -170,11 +171,11 @@ fun CarBarContent(c: Context, startFolded: Boolean = false) {
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
         modifier = Modifier.padding(10.dp),
     ) {
-        BarButton(R.drawable.ic_home, "Car screen beside this app", use { CarActivity.open(c, CarActivity.HOME, true) })
+        BarButton(R.drawable.ic_home, "Car screen", use { CarActivity.open(c, CarActivity.HOME) })
         BarButton(R.drawable.ic_navigation, "Navigation", use { Actions.perform(c, "open_nav_app") })
         BarButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (playing) "Pause" else "Play", use { Actions.perform(c, "play_pause") })
-        BarButton(R.drawable.ic_phone, "Phone", use { CarActivity.open(c, CarActivity.PHONE, true) })
-        IconButton(onClick = use { CarActivity.open(c, CarActivity.MESSAGES, true) }, modifier = Modifier.size(56.dp)) {
+        BarButton(R.drawable.ic_phone, "Phone", use { CarActivity.open(c, CarActivity.PHONE) })
+        IconButton(onClick = use { CarActivity.open(c, CarActivity.MESSAGES) }, modifier = Modifier.size(56.dp)) {
             if (unread > 0) {
                 BadgedBox(badge = { Badge { Text(if (unread > 9) "9+" else unread.toString()) } }) {
                     Icon(painterResource(R.drawable.ic_chat), contentDescription = "Messages")

@@ -11,9 +11,9 @@ whatever apps you already use:
 - Connects automatically when the phone's Bluetooth connects to the stereo.
 - A car screen in the spirit of Android Auto: navigation, now playing and messages at a glance, a rail of
   large buttons, voice replies through each messaging app's own reply action, favorite contacts, and
-  your chosen car apps. Apps open beside it in split screen, as in Android Auto, and it shrinks to a compact
-  dock (next turn, now playing, newest message, mic) when it has only part of the screen. Over apps that
-  can't split, a car bar stays on the screen edge and folds into a small tab.
+  your chosen car apps. Apps open full screen; an optional car bar (off by default, since the stereo's
+  buttons do the same) can stay on the screen edge over them, folding into a small tab. If you put the
+  car screen in split screen yourself, it shows only a bar of buttons.
 - When the stereo's Bluetooth disconnects, the app closes its screens at once, and comes back by itself
   the next time the stereo connects.
 
@@ -39,10 +39,10 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
   moving (no shortened lists, hidden text or disabled buttons), even though the stereo reports the
   parking brake.
 - **Phone microphone by default.** The stereo has no microphone connected; the stereo mic is an option.
-- **Split screen, not embedding.** Android doesn't let an ordinary app show another app's screen inside
-  its own (Android Auto can because it's part of the system). The closest a normal app gets is split
-  screen: the car screen on one side, Maps or Spotify on the other. Android decides the sizes it offers
-  (50:50 and 70:30, and reportedly 90:10 on Android 16 and One UI 8); the car screen adapts to each.
+- **No embedding, no automatic split screen.** Android doesn't let an ordinary app show another app's
+  screen inside its own (Android Auto can because it's part of the system). Opening apps beside the car
+  screen in split screen was tried (0.7) and dropped: the divider looks poor and no app can set the
+  ratio. Apps open full screen; the stereo's buttons get around, and the car bar over apps is optional.
 - **Spotify only by default.** Following "whichever app has a media session" picked up Microsoft Teams;
   the car screen follows the chosen music app, with "any music app" as an option.
 - **Knob support stays hidden** unless the stereo ever sends a knob event: it is part of Pioneer's shared

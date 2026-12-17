@@ -131,54 +131,44 @@ public class CarFlowTest {
     }
 
     @Test
-    public void appsOpenBesideTheCarScreen() {
+    public void appsOpenFullScreenFromTheCarScreen() {
         ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class).setup().visible();
         shadowOf(Looper.getMainLooper()).idle();
         while (shadowOf(app).getNextStartedActivity() != null) { }
         Actions.perform(app, "open_nav_app");
         Intent i = shadowOf(app).getNextStartedActivity();
         assertEquals(TestData.MAPS, i.getComponent().getPackageName());
-        assertTrue("split screen beside the car screen", (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
-
-        Actions.prefs(app).edit().putBoolean("car_split", false).apply();
-        Actions.perform(app, "open_nav_app");
-        i = shadowOf(app).getNextStartedActivity();
-        assertFalse("turned off: full screen", (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
-
-        // without the car screen in front, apps open normally
-        Actions.prefs(app).edit().putBoolean("car_split", true).apply();
-        c.pause().stop();
-        Actions.perform(app, "open_nav_app");
-        i = shadowOf(app).getNextStartedActivity();
-        assertFalse((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
-    }
-
-    @Test
-    public void carBarOpensTheCarScreenBesideTheCurrentApp() {
-        CarActivity.open(app, CarActivity.PHONE, true);
-        Intent i = shadowOf(app).getNextStartedActivity();
-        assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
-        assertTrue((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
-    }
-
-    @Test
-    public void stereoConnectOpensTheMapBesideTheCarScreen() {
-        CarActivity.openOnConnect(app);
-        Intent open = shadowOf(app).getNextStartedActivity();
-        assertTrue(open.getBooleanExtra(CarActivity.EXTRA_MAP, false));
-        ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class, open).setup().visible();
-        while (shadowOf(app).getNextStartedActivity() != null) { }
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
-        Intent i = shadowOf(app).getNextStartedActivity();
-        assertNotNull("the navigation app opened", i);
-        assertEquals(TestData.MAPS, i.getComponent().getPackageName());
-        assertTrue((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+        assertFalse("no split screen", (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
         c.pause().stop().destroy();
+    }
+
+    @Test
+    public void mapAndMusicOpenSideBySide() {
+        while (shadowOf(app).getNextStartedActivity() != null) { }
+        String r = Actions.perform(app, "split_nav_music");
+        assertTrue(r, r.contains(TestData.MAPS) && r.contains(TestData.SPOTIFY));
+        Intent nav = shadowOf(app).getNextStartedActivity();
+        assertEquals(TestData.MAPS, nav.getComponent().getPackageName());
+        assertFalse((nav.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Actions.SPLIT_DELAY_MS + 100));
+        Intent music = shadowOf(app).getNextStartedActivity();
+        assertEquals(TestData.SPOTIFY, music.getComponent().getPackageName());
+        assertTrue("beside the map", (music.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+        assertEquals("Map + music side by side", Actions.label("split_nav_music"));
+    }
+
+    @Test
+    public void carBarIsOffUnlessTurnedOn() {
+        ShadowSettings.setCanDrawOverlays(true);
+        CarMode.start(app, false, "test");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(CarBar.showing());
     }
 
     @Test
     public void carBarShowsOverOtherAppsOnly() {
         ShadowSettings.setCanDrawOverlays(true);
+        Actions.prefs(app).edit().putBoolean("car_bar", true).apply();
         CarMode.start(app, false, "test");
         shadowOf(Looper.getMainLooper()).idle();
         assertTrue("bar shown while another app is in front", CarBar.showing());

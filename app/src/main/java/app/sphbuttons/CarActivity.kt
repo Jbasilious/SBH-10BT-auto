@@ -165,13 +165,6 @@ class CarActivity : ComponentActivity() {
     private fun handle(i: Intent?) {
         if (i == null) return
         i.getStringExtra(EXTRA_PANEL)?.let { show(it) }
-        if (i.getBooleanExtra(EXTRA_MAP, false)) {
-            i.removeExtra(EXTRA_MAP)
-            // Like Android Auto's map: the navigation app beside the car screen (split screen).
-            window.decorView.postDelayed({
-                if (visible && !isFinishing) AppLog.lastAction = Actions.perform(this, "open_nav_app")
-            }, 900)
-        }
         i.getStringExtra(EXTRA_REPLY)?.let { key ->
             i.removeExtra(EXTRA_REPLY)
             Conversations.find(key)?.let { c -> window.decorView.post { startReply(c) } }
@@ -200,7 +193,31 @@ class CarActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshWindowMode()
         AppState.bump()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        refreshWindowMode()
+    }
+
+    /** In split screen only the button bar is shown: a rail beside the app, or a bar above or below it. */
+    internal val splitState = mutableStateOf<Boolean?>(null) // null: not in split screen; true: vertical rail
+
+    internal fun refreshWindowMode() {
+        splitState.value = if (isInMultiWindowMode) displayLandscape() else null
+    }
+
+    /** Whether the phone itself is sideways (then split screen puts the apps side by side). */
+    private fun displayLandscape(): Boolean {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val b = windowManager.maximumWindowMetrics.bounds
+            return b.width() > b.height()
+        }
+        val p = android.graphics.Point()
+        @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealSize(p)
+        return p.x > p.y
     }
 
     // ------------------------------------------------------------------ panels and state
@@ -392,7 +409,6 @@ class CarActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PANEL = "panel"
         const val EXTRA_REPLY = "reply_key"
-        const val EXTRA_MAP = "map_beside"
         const val HOME = "home"
         const val MEDIA = "media"
         const val PHONE = "phone"
@@ -405,33 +421,10 @@ class CarActivity : ComponentActivity() {
         private var current = WeakReference<CarActivity>(null)
 
         @JvmStatic
-        fun open(c: Context, panel: String?) = open(c, panel, false)
-
-        /**
-         * Opens the car screen. With [beside] (from the car bar, over another app) it opens in split
-         * screen next to that app, so Maps or Spotify stay in view beside it.
-         */
-        @JvmStatic
-        fun open(c: Context, panel: String?, beside: Boolean) {
+        fun open(c: Context, panel: String?) {
             val i = Intent(c, CarActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            if (beside && Actions.prefs(c).getBoolean("car_split", true)) i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
             if (panel != null) i.putExtra(EXTRA_PANEL, panel)
-            try {
-                c.startActivity(i)
-            } catch (e: RuntimeException) {
-                AppLog.add("Car screen could not open: ${e.message}")
-            }
-        }
-
-        /** The stereo connected: the car screen, and the map beside it if the user wants that. */
-        @JvmStatic
-        fun openOnConnect(c: Context) {
-            val p = Actions.prefs(c)
-            val i = Intent(c, CarActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                .putExtra(EXTRA_PANEL, HOME)
-            if (p.getBoolean("map_on_connect", true) && p.getBoolean("car_split", true)) i.putExtra(EXTRA_MAP, true)
             try {
                 c.startActivity(i)
             } catch (e: RuntimeException) {
@@ -484,7 +477,12 @@ fun CarScreen(a: CarActivity) {
         BoxWithConstraints(Modifier.safeDrawingPadding()) {
             // In split screen next to Maps or Spotify the car screen gets a strip of the display:
             // it then shows a compact dock instead of the full layout.
-            val dock = dockFor(maxWidth, maxHeight)
+            val split = a.splitState.value
+            val dock = when (split) {
+                true -> Dock.RAIL
+                false -> Dock.BAR
+                null -> dockFor(maxWidth, maxHeight)
+            }
             val wide = maxWidth > maxHeight && maxWidth >= 600.dp
             val landscape = if (dock == Dock.FULL) wide else false
             if (confirm != null) {
@@ -714,6 +712,8 @@ private fun NavCard(a: CarActivity) {
                     if (NavWatcher.subText.isNotEmpty()) Text(NavWatcher.subText, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            SplitButton(a)
         } else {
             Text("Where to?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(12.dp))
@@ -726,7 +726,17 @@ private fun NavCard(a: CarActivity) {
                 val navPkg = Actions.prefs(c).getString("nav_package", Actions.MAPS)!!
                 BigButton(R.drawable.ic_navigation, appLabel(c, navPkg), primary = false, modifier = Modifier.weight(1f)) { Actions.perform(a, "open_nav_app") }
             }
+            Spacer(Modifier.height(10.dp))
+            SplitButton(a)
         }
+    }
+}
+
+/** Opens the navigation app with the music app beside it in split screen. */
+@Composable
+private fun SplitButton(a: CarActivity) {
+    BigButton(R.drawable.ic_splitscreen, "Map + music", primary = false, modifier = Modifier.fillMaxWidth()) {
+        AppLog.lastAction = Actions.perform(a, "split_nav_music")
     }
 }
 
@@ -1128,18 +1138,8 @@ fun DockedScreen(a: CarActivity, dock: Dock) {
     observeApp()
     val bg = MaterialTheme.colorScheme.surfaceContainerLow
     when (dock) {
-        Dock.RAIL -> Column(
-            Modifier.fillMaxSize().background(bg).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-        ) { DockClock(); MicButton(a, 56.dp); TinyButtons(a, vertical = true) }
-        Dock.BAR -> Row(
-            Modifier.fillMaxSize().background(bg).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            MicButton(a, 52.dp)
-            if (NavWatcher.active()) NavMini(a, Modifier.weight(1f)) else MiniPlayer(a, Modifier.weight(1f), next = false)
-            TinyButtons(a, vertical = false, withNav = !NavWatcher.active())
-        }
+        Dock.RAIL -> SplitBar(a, vertical = true)
+        Dock.BAR -> SplitBar(a, vertical = false)
         Dock.STRIP, Dock.COLUMN -> {
             if (a.panel() != CarActivity.HOME) {
                 Column(Modifier.fillMaxSize()) {
@@ -1206,34 +1206,71 @@ private fun DockButtons(a: CarActivity, mic: Boolean = true) {
     }
 }
 
-/** For the thinnest docks: play/pause and launchers, no panels (there's no room for them). */
+/**
+ * The car screen in split screen: only a bar of buttons, like Android Auto's taskbar. Apps open in
+ * the other half. A vertical rail when the phone is sideways, a horizontal bar when upright.
+ */
 @Composable
-private fun TinyButtons(a: CarActivity, vertical: Boolean, withNav: Boolean = true) {
+fun SplitBar(c: Context, vertical: Boolean) {
     observeApp()
     val playing = MediaBridge.now().playing
+    val navigating = NavWatcher.active()
     val items: @Composable () -> Unit = {
-        if (withNav) DockIcon(R.drawable.ic_navigation, NavWatcher.title.ifEmpty { "Navigation" }, label = if (vertical) NavWatcher.title else null) {
-            Actions.perform(a, "open_nav_app")
-        }
-        DockIcon(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (playing) "Pause" else "Play") { Actions.perform(a, "play_pause") }
-        DockIcon(R.drawable.ic_phone, "Phone") { AppLog.lastAction = Actions.perform(a, "open_dialer") }
-        DockIcon(R.drawable.ic_chat, "Messages", Conversations.unreadCount()) { AppLog.lastAction = Actions.perform(a, "open_messages") }
+        FloatingActionButton(
+            onClick = { Voice.assistant(c) }, shape = CircleShape,
+            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.knobFocus("Voice assistant").size(56.dp),
+        ) { Icon(painterResource(R.drawable.ic_mic), contentDescription = "Voice assistant", modifier = Modifier.size(26.dp)) }
+        DockIcon(R.drawable.ic_navigation, if (navigating) "Navigation: ${NavWatcher.title}" else "Navigation",
+            label = if (navigating) NavWatcher.title else null) { AppLog.lastAction = Actions.perform(c, "open_nav_app") }
+        DockIcon(R.drawable.ic_library_music, "Music app") { AppLog.lastAction = Actions.perform(c, "open_music_app") }
+        DockIcon(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (playing) "Pause" else "Play") { AppLog.lastAction = Actions.perform(c, "play_pause") }
+        DockIcon(R.drawable.ic_phone, "Phone") { AppLog.lastAction = Actions.perform(c, "open_dialer") }
+        DockIcon(R.drawable.ic_chat, "Messages", Conversations.unreadCount()) { AppLog.lastAction = Actions.perform(c, "open_messages") }
     }
-    if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) { items() }
-    else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) { items() }
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        // Android opens split screen at half and half; only the user can drag the divider.
+        val roomy = if (vertical) maxWidth > 200.dp else maxHeight > 200.dp
+        val fullW = maxWidth
+        val fullH = maxHeight
+        val hint: @Composable () -> Unit = {
+            if (roomy) Text("Drag the divider to make this smaller", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(12.dp).widthIn(max = 200.dp))
+        }
+        if (vertical) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).heightIn(min = fullH),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) { items() }
+                hint()
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).widthIn(min = fullW),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) { items() }
+                hint()
+            }
+        }
+    }
 }
 
 @Composable
 private fun DockIcon(icon: Int, desc: String, badge: Int = 0, label: String? = null, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    // A label (the next turn's distance) sits on the button's lower edge, so buttons stay in line.
+    Box(contentAlignment = Alignment.BottomCenter) {
         FilledTonalIconButton(onClick = onClick, modifier = Modifier.knobFocus(desc).size(52.dp)) {
             if (badge > 0) {
                 BadgedBox(badge = { Badge { Text(if (badge > 9) "9+" else badge.toString()) } }) {
                     Icon(painterResource(icon), contentDescription = desc, modifier = Modifier.size(26.dp))
                 }
-            } else Icon(painterResource(icon), contentDescription = desc, modifier = Modifier.size(26.dp))
+            } else Icon(painterResource(icon), contentDescription = if (label.isNullOrEmpty()) desc else null,
+                modifier = Modifier.size(26.dp).then(if (label.isNullOrEmpty()) Modifier else Modifier.padding(bottom = 10.dp)))
         }
-        if (!label.isNullOrEmpty()) Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!label.isNullOrEmpty()) {
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1,
+                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.padding(bottom = 2.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary)
+                    .padding(horizontal = 6.dp, vertical = 1.dp).semantics { contentDescription = desc })
+        }
     }
 }
 

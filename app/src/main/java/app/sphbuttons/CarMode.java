@@ -58,9 +58,7 @@ public final class CarMode {
     /** The stereo connected: turn car mode on and show the car screen, if the user wants that. */
     public static void onStereoConnected(Context c) {
         if (!Actions.prefs(c).getBoolean("car_auto", true)) return;
-        boolean open = !active || !CarActivity.visible;
-        start(c, false, "stereo connected");
-        if (open) CarActivity.openOnConnect(c);
+        start(c, !active || !CarActivity.visible, "stereo connected");
     }
 
     /** The stereo went away: end car mode unless it comes back within a minute (a restart, a tunnel...). */

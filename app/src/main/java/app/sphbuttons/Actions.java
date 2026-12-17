@@ -19,12 +19,14 @@ public final class Actions {
             "open_nav_app", "navigate_home", "open_music_app", "open_messages",
             "read_latest_message", "reply_latest_message", "open_dialer", "call_favorite", "voice_assistant",
             "play_pause", "play", "pause", "next", "previous", "fast_forward", "rewind", "go_home", "open_custom_app",
+            "split_nav_music",
     };
     public static final String[] LABELS = {
             "Do nothing", "Car screen", "Car screen: music", "Car screen: phone", "Car screen: messages",
             "Open navigation app", "Navigate to home address", "Open music app", "Open messages",
             "Read latest message aloud", "Reply to latest message by voice", "Open phone app", "Call favorite number", "Google Assistant",
             "Play / pause", "Play", "Pause", "Next track", "Previous track", "Fast forward", "Rewind", "Go to home screen", "Open custom app",
+            "Map + music side by side",
     };
 
     static final String MAPS = "com.google.android.apps.maps";
@@ -109,6 +111,8 @@ public final class Actions {
                     return navigateHome(c, p);
                 case "open_music_app":
                     return launch(c, p.getString("music_package", "com.spotify.music"));
+                case "split_nav_music":
+                    return splitNavMusic(c, p);
                 case "open_messages":
                     return openMessages(c);
                 case "play_pause":
@@ -190,6 +194,27 @@ public final class Actions {
         return start(c, i, "messages");
     }
 
+    /** How long the navigation app gets to come to the front before the music app opens beside it. */
+    static final long SPLIT_DELAY_MS = 900;
+
+    /**
+     * The navigation app, then the music app beside it in split screen. Android decides: if it won't
+     * split them, the music app opens full screen. Only the user can move the divider.
+     */
+    private static String splitNavMusic(Context c, SharedPreferences p) {
+        String nav = p.getString("nav_package", MAPS);
+        String music = p.getString("music_package", "com.spotify.music");
+        String first = launch(c, nav);
+        if (!first.startsWith("opened")) return first;
+        Intent second = c.getPackageManager().getLaunchIntentForPackage(music);
+        if (second == null) return first + "; " + music + " is not installed";
+        second.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+        final Context app = c.getApplicationContext();
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                () -> AppLog.add("Split screen: " + start(app, second, "opened " + music + " beside " + nav)), SPLIT_DELAY_MS);
+        return "opening " + nav + " and " + music + " side by side";
+    }
+
     static String launch(Context c, String pkg) {
         if (pkg == null || pkg.isEmpty()) return "no app chosen";
         Intent i = c.getPackageManager().getLaunchIntentForPackage(pkg);
@@ -199,22 +224,12 @@ public final class Actions {
 
     static String start(Context c, Intent i, String what) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (besideCarScreen(c)) i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
         try {
             c.startActivity(i);
             return what;
         } catch (ActivityNotFoundException e) {
             return "no app can handle this (" + what + ")";
         }
-    }
-
-    /**
-     * While the car screen is showing, apps open next to it in split screen (as in Android Auto,
-     * where apps show beside its rail), if the user hasn't turned that off. Android decides:
-     * an app that doesn't support split screen opens full screen, with the car bar over it.
-     */
-    static boolean besideCarScreen(Context c) {
-        return CarActivity.visible && prefs(c).getBoolean("car_split", true);
     }
 
     /** Controls the music app that is playing; falls back to a system media key. */
