@@ -25,17 +25,41 @@ public final class NavWatcher {
         return !title.isEmpty() || !text.isEmpty();
     }
 
+    static boolean isNavApp(Context c, String pkg) {
+        return pkg.equals(Actions.prefs(c).getString("nav_package", Actions.MAPS)) || pkg.equals(Actions.MAPS) || pkg.equals(Actions.WAZE);
+    }
+
     static boolean isNavigation(Context c, StatusBarNotification sbn) {
         String pkg = sbn.getPackageName();
         Notification n = sbn.getNotification();
         if (n == null) return false;
         if (Notification.CATEGORY_NAVIGATION.equals(n.category)) return true;
-        boolean navApp = pkg.equals(Actions.prefs(c).getString("nav_package", Actions.MAPS))
-                || pkg.equals(Actions.MAPS) || pkg.equals(Actions.WAZE);
-        if (!navApp) return false;
+        if (!isNavApp(c, pkg)) return false;
         // Navigation runs as a foreground service. Since Android 14 people can swipe those away, and
         // some apps no longer mark them ongoing, so the foreground-service flag counts too.
         return sbn.isOngoing() || (n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
+    }
+
+    /** The last few notifications seen from navigation apps, for Settings > Navigation check. */
+    public static final java.util.ArrayDeque<String> seen = new java.util.ArrayDeque<>();
+
+    static void note(Context c, StatusBarNotification sbn, boolean used) {
+        if (!isNavApp(c, sbn.getPackageName()) && !used) return;
+        Notification n = sbn.getNotification();
+        String t = cs(n.extras.getCharSequence(Notification.EXTRA_TITLE));
+        String x = cs(n.extras.getCharSequence(Notification.EXTRA_TEXT));
+        @SuppressWarnings("deprecation")
+        boolean custom = n.contentView != null || n.bigContentView != null;
+        String line = android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + "  " + sbn.getPackageName()
+                + (used ? "  USED" : "  ignored (not ongoing, not a navigation service)")
+                + "\n   title: " + (t.isEmpty() ? "(empty)" : t) + "\n   text: " + (x.isEmpty() ? "(empty)" : x)
+                + "\n   category " + n.category + (sbn.isOngoing() ? ", ongoing" : "")
+                + ((n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0 ? ", service" : "") + (custom ? ", own layout" : "");
+        synchronized (seen) {
+            seen.remove(line);
+            seen.addFirst(line);
+            while (seen.size() > 6) seen.removeLast();
+        }
     }
 
     /** Clears the card if the navigation notification it showed is no longer there. */
@@ -47,7 +71,12 @@ public final class NavWatcher {
 
     /** Returns true if this was a navigation notification. */
     public static boolean onPosted(Context c, StatusBarNotification sbn) {
-        if (!isNavigation(c, sbn)) return false;
+        boolean nav = isNavigation(c, sbn);
+        try {
+            note(c, sbn, nav);
+        } catch (RuntimeException ignored) {
+        }
+        if (!nav) return false;
         Notification n = sbn.getNotification();
         describe(sbn);
         String t = cs(n.extras.getCharSequence(Notification.EXTRA_TITLE));
@@ -160,6 +189,9 @@ public final class NavWatcher {
     static void forgetDescribed() {
         synchronized (described) {
             described.clear();
+        }
+        synchronized (seen) {
+            seen.clear();
         }
     }
 

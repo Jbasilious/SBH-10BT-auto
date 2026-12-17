@@ -9,6 +9,12 @@ import android.service.notification.StatusBarNotification;
  */
 public class PhoneListener extends NotificationListenerService {
     private static volatile PhoneListener instance;
+    /** What the last look at the phone's notifications found, for Settings > Navigation check. */
+    public static volatile String lastScan = "";
+
+    public static boolean connected() {
+        return instance != null;
+    }
 
     @Override
     public void onListenerConnected() {
@@ -33,9 +39,20 @@ public class PhoneListener extends NotificationListenerService {
         if (l == null) return;
         try {
             StatusBarNotification[] all = l.getActiveNotifications();
-            if (all == null) return;
+            if (all == null) {
+                lastScan = "Android returned no notifications";
+                return;
+            }
             boolean found = false;
-            for (StatusBarNotification sbn : all) found |= NavWatcher.onPosted(l, sbn);
+            java.util.TreeMap<String, Integer> byApp = new java.util.TreeMap<>();
+            for (StatusBarNotification sbn : all) {
+                found |= NavWatcher.onPosted(l, sbn);
+                byApp.merge(sbn.getPackageName(), 1, Integer::sum);
+            }
+            lastScan = android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + ": "
+                    + all.length + " notifications showing" + (all.length == 0 ? "" : " (" + byApp.toString().replaceAll("[{}]", "") + ")")
+                    + (found ? "; navigation found" : "; no navigation found");
+            AppLog.notifyWatchers();
             if (!found) NavWatcher.clearIfGone(all);
         } catch (RuntimeException e) {
             AppLog.add("Couldn't read current notifications: " + e.getMessage());

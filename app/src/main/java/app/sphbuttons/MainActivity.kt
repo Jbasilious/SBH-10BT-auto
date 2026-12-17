@@ -353,6 +353,7 @@ fun SettingsScreen(a: MainActivity, initialCrash: String?) {
                 item { ButtonsGroup("Knob", "While the car screen is open, the knob moves around it instead (see Car screen).", MainActivity.KNOB) { mappingFor = it } }
             }
             item { ButtonsGroup("Media buttons", "Sent by the stereo while its source is App.", MainActivity.MEDIA) { mappingFor = it } }
+            item { NavigationCheckGroup() }
             item { TestingGroup(a) }
             item { LogGroup(a) }
         }
@@ -675,6 +676,31 @@ fun TestingGroup(a: MainActivity) {
             colors = rowColors,
             modifier = Modifier.toggleable(value = on, role = Role.Switch) { a.setTestServer(it) },
         )
+    }
+}
+
+/** Shows what the navigation app shares, to explain an empty navigation card. */
+@Composable
+fun NavigationCheckGroup() {
+    observeApp()
+    val c = LocalContext.current
+    val navPkg = Actions.prefs(c).getString("nav_package", Actions.MAPS) ?: Actions.MAPS
+    val waze = navPkg == Actions.WAZE
+    SettingsGroup("Navigation check", "The car screen reads the next turn from the navigation app's notification. " +
+        "Start navigating, then tap Check now to see what ${appLabel(c, navPkg)} shares." +
+        if (waze) " Waze may not share turn directions with other apps; Google Maps does." else "") {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (PhoneListener.connected()) "Notification listener: connected" else "Notification listener: NOT connected (check Notification access above)",
+                style = MaterialTheme.typography.bodyMedium)
+            Text("Showing on the car screen: " + if (NavWatcher.active()) "${NavWatcher.title} ${NavWatcher.text}".trim() else "nothing",
+                style = MaterialTheme.typography.bodyMedium)
+            if (PhoneListener.lastScan.isNotEmpty()) Text(PhoneListener.lastScan, style = MaterialTheme.typography.bodySmall)
+            val lines = synchronized(NavWatcher.seen) { NavWatcher.seen.toList() }
+            if (lines.isEmpty()) Text("No notifications seen from navigation apps since SPH Buttons started.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+            FilledTonalButton(onClick = { PhoneListener.rescan(); app.sphbuttons.ui.AppState.bump() }) { Text("Check now") }
+        }
     }
 }
 

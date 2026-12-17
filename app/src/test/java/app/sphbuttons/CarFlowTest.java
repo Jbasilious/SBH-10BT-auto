@@ -158,6 +158,9 @@ public class CarFlowTest {
                 Process.myUid(), 0, 0, tip, Process.myUserHandle(), System.currentTimeMillis());
         assertFalse(NavWatcher.onPosted(app, tipSbn));
         assertEquals("Waze", NavWatcher.title);
+        String seen = String.join("\n", NavWatcher.seen);
+        assertTrue(seen, seen.contains("com.waze  USED") && seen.contains("text: Drive to Work, arrive 8:42"));
+        assertTrue(seen, seen.contains("com.waze  ignored") && seen.contains("title: Leave by 8:10"));
 
         // navigation that ended while the app wasn't watching is cleared on the next look
         NavWatcher.clearIfGone(new StatusBarNotification[]{tipSbn});

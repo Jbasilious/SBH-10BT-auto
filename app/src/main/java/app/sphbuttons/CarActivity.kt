@@ -720,6 +720,10 @@ private fun NavCard(a: CarActivity) {
             }
         } else {
             Text("Where to?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
+            if (Actions.prefs(c).getString("nav_package", Actions.MAPS) == Actions.WAZE) {
+                Text("Waze may not share its turn directions with other apps. Map + music shows Waze beside your music.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
             Spacer(Modifier.height(12.dp))
             BigButton(R.drawable.ic_mic, "Say a place", primary = true, modifier = Modifier.fillMaxWidth()) { a.startDestinationSearch() }
             Spacer(Modifier.height(10.dp))

@@ -93,6 +93,10 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+            <!-- Navigation notifications are the "ongoing" (Real-time) kind: ask for every kind. -->
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|ongoing|silent" />
         </service>
 
         <receiver
