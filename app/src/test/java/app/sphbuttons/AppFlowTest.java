@@ -1,0 +1,292 @@
+package app.sphbuttons;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.Manifest;
+import android.app.Application;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothSocket;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.os.Looper;
+import android.os.Process;
+import android.service.notification.StatusBarNotification;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowBluetoothDevice;
+import org.robolectric.shadows.ShadowPackageManager;
+import org.robolectric.shadows.ShadowTelephony;
+
+import java.util.function.BooleanSupplier;
+
+import app.sphbuttons.crp.CrpSession;
+import app.sphbuttons.crp.Frame;
+
+/**
+ * Runs the real app (service, actions, message handling) against a pretend stereo
+ * connected through Robolectric's simulated Bluetooth.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33)
+public class AppFlowTest {
+    private static final String MAPS = "com.google.android.apps.maps";
+    private static final String SPOTIFY = "com.spotify.music";
+    private static final String SMS = "com.samsung.android.messaging";
+    private static final String GOOGLE = "com.google.android.googlequicksearchbox";
+
+    private Application app;
+    private ServiceController<CrpService> service;
+    private FakeStereo stereo;
+
+    @Before
+    public void setUp() throws Exception {
+        app = RuntimeEnvironment.getApplication();
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS);
+        ShadowPackageManager spm = shadowOf(app.getPackageManager());
+        launcherApp(spm, MAPS);
+        launcherApp(spm, SPOTIFY);
+        launcherApp(spm, SMS);
+        ComponentName voice = new ComponentName(GOOGLE, GOOGLE + ".Voice");
+        spm.addActivityIfNotPresent(voice);
+        IntentFilter vf = new IntentFilter(Intent.ACTION_VOICE_COMMAND);
+        vf.addCategory(Intent.CATEGORY_DEFAULT);
+        spm.addIntentFilterForActivity(voice, vf);
+        ShadowTelephony.ShadowSms.setDefaultSmsPackage(SMS);
+
+        BluetoothAdapter adapter = app.getSystemService(BluetoothManager.class).getAdapter();
+        shadowOf(adapter).setEnabled(true);
+
+        CrpSession.Config cfg = new CrpSession.Config();
+        cfg.startDelayMs = 50;
+        cfg.keepAliveMs = 300;
+        cfg.idleTimeoutMs = 10_000;
+        CrpService.sessionConfig = cfg;
+        CrpService.listening = null;
+        AppLog.init(app);
+    }
+
+    @After
+    public void tearDown() {
+        if (service != null) service.destroy();
+        Hub.session = null;
+    }
+
+    private static void launcherApp(ShadowPackageManager spm, String pkg) throws PackageManager.NameNotFoundException {
+        ComponentName cn = new ComponentName(pkg, pkg + ".Main");
+        spm.addActivityIfNotPresent(cn);
+        IntentFilter f = new IntentFilter(Intent.ACTION_MAIN);
+        f.addCategory(Intent.CATEGORY_LAUNCHER);
+        spm.addIntentFilterForActivity(cn, f);
+    }
+
+    private static void waitFor(String what, BooleanSupplier cond) throws InterruptedException {
+        long until = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle();
+            if (cond.getAsBoolean()) return;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("timed out waiting for " + what);
+    }
+
+    /** Starts the service and lets the pretend stereo connect to it. */
+    private void connectStereo() throws Exception {
+        service = Robolectric.buildService(CrpService.class).create().startCommand(0, 1);
+        waitFor("listening socket", () -> CrpService.listening != null);
+        BluetoothDevice dev = ShadowBluetoothDevice.newInstance("00:11:22:33:44:55");
+        shadowOf(dev).setName("SPH-10BT");
+        BluetoothSocket sock = shadowOf(CrpService.listening).deviceConnected(dev);
+        stereo = new FakeStereo(shadowOf(sock).getOutputStreamSink(), shadowOf(sock).getInputStreamFeeder());
+        Thread t = new Thread(stereo, "fake-stereo");
+        t.setDaemon(true);
+        t.start();
+        waitFor("session start", () -> stereo.sessionStarted && Hub.connected());
+    }
+
+    private Intent nextActivity() throws InterruptedException {
+        final Intent[] got = new Intent[1];
+        waitFor("an app to open", () -> (got[0] = shadowOf(app).getNextStartedActivity()) != null);
+        return got[0];
+    }
+
+    private void drainActivities() {
+        while (shadowOf(app).getNextStartedActivity() != null) { }
+    }
+
+    @Test
+    public void stereoConnectsAndIsRemembered() throws Exception {
+        connectStereo();
+        assertEquals("00:11:22:33:44:55", Actions.prefs(app).getString("stereo_address", ""));
+        assertEquals(7, Hub.session.currentSource());
+        assertTrue(AppLog.info.toString().contains("Model: SPH-10BT"));
+        assertTrue(AppLog.state, AppLog.state.contains("Session started"));
+    }
+
+    @Test
+    public void buttonsOpenTheRightApps() throws Exception {
+        connectStereo();
+        drainActivities();
+
+        stereo.press(2, false); // Navi
+        Intent i = nextActivity();
+        assertEquals(MAPS, i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage());
+
+        stereo.press(1, false); // Music
+        i = nextActivity();
+        assertEquals(SPOTIFY, i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage());
+
+        stereo.press(5, false); // Messages
+        i = nextActivity();
+        assertEquals(SMS, i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage());
+
+        stereo.press(3, false); // Phone
+        i = nextActivity();
+        assertEquals(Intent.ACTION_DIAL, i.getAction());
+
+        stereo.press(6, false); // Voice
+        i = nextActivity();
+        assertEquals(Intent.ACTION_VOICE_COMMAND, i.getAction());
+        assertEquals(GOOGLE, i.getPackage());
+        assertTrue(AppLog.lastAction, AppLog.lastAction.contains("phone mic"));
+    }
+
+    @Test
+    public void navigateHomeUsesChosenApp() throws Exception {
+        Actions.prefs(app).edit().putString("home_address", "1 Main St").apply();
+        connectStereo();
+        drainActivities();
+        stereo.press(2, true); // Navi long press
+        Intent i = nextActivity();
+        assertEquals(MAPS, i.getPackage());
+        assertTrue(i.getDataString(), i.getDataString().startsWith("google.navigation:q=1%20Main%20St"));
+    }
+
+    @Test
+    public void newMessageAlertsTheStereo() throws Exception {
+        connectStereo();
+        NotificationManager nm = app.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("c", "c", NotificationManager.IMPORTANCE_DEFAULT));
+        Notification n = new Notification.Builder(app, "c")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setContentTitle("Alex")
+                .setContentText("On my way")
+                .build();
+        StatusBarNotification sbn = new StatusBarNotification("com.whatsapp", "com.whatsapp", 1, null,
+                Process.myUid(), 0, 0, n, Process.myUserHandle(), System.currentTimeMillis());
+        Messages.onPosted(app, sbn);
+        assertEquals("Alex", Messages.latestFrom);
+        assertEquals("On my way", Messages.latestText);
+        waitFor("new-message alert to reach the stereo", () -> stereo.saw(0x20, 0x00, 0x04));
+
+        // the same notification again (apps often repost) does not alert twice
+        int before = count(0x20, 0x00, 0x04);
+        Messages.onPosted(app, sbn);
+        Thread.sleep(200);
+        assertEquals(before, count(0x20, 0x00, 0x04));
+    }
+
+    @Test
+    public void sourceButtonsSwitchTheStereo() throws Exception {
+        connectStereo();
+        Hub.send("test", s -> s.switchSource(CrpSession.SOURCE_RADIO));
+        waitFor("stereo on radio", () -> Hub.session.currentSource() == CrpSession.SOURCE_RADIO);
+    }
+
+    @Test
+    public void unmappedButtonDoesNothing() throws Exception {
+        connectStereo();
+        drainActivities();
+        stereo.send(Frame.of(0x21, 0x00, 0x00, 1, 1)); // knob turn, not mapped
+        waitFor("knob logged", () -> "KNOB_RIGHT".equals(AppLog.lastButton));
+        assertEquals("no action set", AppLog.lastAction);
+        assertEquals(null, shadowOf(app).getNextStartedActivity());
+    }
+
+    @Test
+    public void screenOpensWithStereoConnected() throws Exception {
+        connectStereo();
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        assertNotNull(a);
+        a.onChanged();
+    }
+
+    @Test
+    public void musicAppIsFollowed() throws Exception {
+        connectStereo();
+        // stereo on radio before music starts
+        Hub.send("test", s -> s.switchSource(CrpSession.SOURCE_RADIO));
+        waitFor("stereo on radio", () -> Hub.session.currentSource() == CrpSession.SOURCE_RADIO);
+
+        android.media.session.MediaSession ms = new android.media.session.MediaSession(app, "test");
+        android.media.session.MediaController mc = new android.media.session.MediaController(app, ms.getSessionToken());
+        shadowOf(mc).setPackageName(SPOTIFY);
+        shadowOf(mc).setMetadata(new android.media.MediaMetadata.Builder()
+                .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, "Song Title")
+                .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, "Some Artist")
+                .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION, 200_000)
+                .build());
+        android.media.session.PlaybackState paused = new android.media.session.PlaybackState.Builder()
+                .setState(android.media.session.PlaybackState.STATE_PAUSED, 1000, 1f).build();
+        shadowOf(mc).setPlaybackState(paused);
+        android.media.session.MediaSessionManager msm = app.getSystemService(android.media.session.MediaSessionManager.class);
+        shadowOf(msm).addController(mc);
+        MediaBridge.attach(app);
+        waitFor("music app followed", () -> SPOTIFY.equals(MediaBridge.followedApp()));
+
+        // music starts: stereo is moved off the radio to Bluetooth audio
+        android.media.session.PlaybackState playing = new android.media.session.PlaybackState.Builder()
+                .setState(android.media.session.PlaybackState.STATE_PLAYING, 5000, 1f).build();
+        shadowOf(mc).setPlaybackState(playing);
+        shadowOf(mc).executeOnPlaybackStateChanged(playing);
+        waitFor("auto switch to Bluetooth audio", () -> Hub.session.currentSource() == CrpSession.SOURCE_BT_AUDIO);
+        waitFor("playing state reported", () -> {
+            for (Frame f : stereo.snapshot()) if (f.id == 0x12 && f.d0() == 0x00 && (f.u(1) & 7) == 2) return true;
+            return false;
+        });
+
+        // stereo switches to its App source: song details are sent
+        stereo.send(Frame.of(0x11, 0x00, 0x00, 1, CrpSession.SOURCE_APP, 0));
+        waitFor("song title sent", () -> {
+            for (Frame f : stereo.snapshot()) {
+                if (f.id == 0x32 && f.d0() == 0x00 && f.u(2) == 0) {
+                    String t = new String(f.data, 3, f.data.length - 4, java.nio.charset.StandardCharsets.UTF_8);
+                    if (t.equals("Song Title")) return true;
+                }
+            }
+            return false;
+        });
+        waitFor("track time sent", () -> stereo.saw(0x32, 0x00, 0x10));
+
+        // stereo media button controls the followed app
+        stereo.send(Frame.of(0x21, 0x01, 0x00, 3)); // next
+        waitFor("next routed", () -> "MEDIA_NEXT".equals(AppLog.lastButton));
+        assertTrue(AppLog.lastAction, AppLog.lastAction.contains(SPOTIFY));
+        MediaBridge.detach();
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private int count(int id, int type, int d0) {
+        int c = 0;
+        for (Frame f : stereo.snapshot()) if (f.id == id && f.type == type && f.d0() == d0) c++;
+        return c;
+    }
+}

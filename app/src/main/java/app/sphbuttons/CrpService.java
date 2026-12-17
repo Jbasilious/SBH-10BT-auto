@@ -1,0 +1,390 @@
+package app.sphbuttons;
+
+import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothHeadset;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothServerSocket;
+import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+import java.io.IOException;
+import java.util.UUID;
+
+import app.sphbuttons.crp.CrpSession;
+
+/**
+ * Waits for the stereo to connect (the phone is the server, as with Smart Sync),
+ * runs the protocol session, and turns button events into actions.
+ * Meant to run all the time: listening costs almost no battery.
+ */
+public class CrpService extends Service {
+    /** The service the stereo looks for on the phone. */
+    static final UUID PHONE_SERVICE_UUID = UUID.fromString("87301616-C0F8-48BB-AA38-5D79FAF3DE92");
+    static final String SERVICE_NAME = "CarRemoteProtocol";
+    /** A service on the stereo that Smart Sync connects to during setup, to ask the stereo to connect back. */
+    static final UUID STEREO_NUDGE_UUID = UUID.fromString("88b78d2a-13ec-4dbc-bab8-15d3c46533db");
+
+    static final String ACTION_NUDGE = "app.sphbuttons.NUDGE";
+    static final String ACTION_STEREO_SEEN = "app.sphbuttons.STEREO_SEEN";
+    static final String EXTRA_ADDRESS = "address";
+    private static final String CHANNEL = "status";
+
+    public static volatile boolean running;
+    /** The listening socket, for tests. */
+    static volatile BluetoothServerSocket listening;
+    /** Settings for new sessions (tests shorten the timings). */
+    static volatile CrpSession.Config sessionConfig = new CrpSession.Config();
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Thread acceptThread;
+    private volatile boolean stopping;
+    private volatile boolean nudging;
+    private volatile BluetoothServerSocket server;
+    private volatile BluetoothSocket socket;
+    private volatile CrpSession session;
+
+    public static void start(Context c) {
+        c.startForegroundService(new Intent(c, CrpService.class));
+    }
+
+    public static void stop(Context c) {
+        c.stopService(new Intent(c, CrpService.class));
+    }
+
+    /** The stereo's Bluetooth address, once known. */
+    static String stereoAddress(Context c) {
+        return Actions.prefs(c).getString("stereo_address", "");
+    }
+
+    static boolean looksLikeStereo(Context c, BluetoothDevice d) {
+        if (d == null) return false;
+        String saved = stereoAddress(c);
+        if (!saved.isEmpty()) return saved.equalsIgnoreCase(d.getAddress());
+        try {
+            String name = d.getName();
+            return name != null && name.toUpperCase().contains("SPH");
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        AppLog.init(this);
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Connection status", NotificationManager.IMPORTANCE_LOW));
+        IntentFilter f = new IntentFilter();
+        f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+        f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        f.addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED);
+        f.addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(events, f, Context.RECEIVER_EXPORTED); // system broadcasts
+        } else {
+            registerReceiver(events, f);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            // Without "Nearby devices" Android won't let this service run; the app asks when opened.
+            AppLog.add("Can't start: 'Nearby devices' permission is off");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, notification("Waiting for the stereo"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        } else {
+            startForeground(1, notification("Waiting for the stereo"));
+        }
+        running = true;
+        if (acceptThread == null) {
+            stopping = false;
+            acceptThread = new Thread(this::acceptLoop, "crp-accept");
+            acceptThread.start();
+        }
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_NUDGE.equals(action)) {
+            String addr = intent.getStringExtra(EXTRA_ADDRESS);
+            if (addr != null) Actions.prefs(this).edit().putString("stereo_address", addr).apply();
+            nudgeAsync(addr);
+        } else if (ACTION_STEREO_SEEN.equals(action)) {
+            scheduleAutoNudge(intent.getStringExtra(EXTRA_ADDRESS));
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        stopping = true;
+        running = false;
+        try {
+            unregisterReceiver(events);
+        } catch (IllegalArgumentException ignored) {
+        }
+        main.removeCallbacksAndMessages(null);
+        closeQuietly();
+        if (acceptThread != null) acceptThread.interrupt();
+        acceptThread = null;
+        Hub.session = null;
+        AppLog.state = "Not running";
+        AppLog.notifyWatchers();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    // ------------------------------------------------------------------ Bluetooth events
+
+    private final BroadcastReceiver events = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            String a = i.getAction();
+            if (a == null) return;
+            BluetoothDevice d = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            switch (a) {
+                case BluetoothDevice.ACTION_ACL_CONNECTED:
+                    if (looksLikeStereo(c, d)) {
+                        AppLog.add("Phone's Bluetooth connected to the stereo");
+                        scheduleAutoNudge(d.getAddress());
+                    }
+                    break;
+                case BluetoothDevice.ACTION_ACL_DISCONNECTED:
+                    if (looksLikeStereo(c, d)) AppLog.add("Phone's Bluetooth disconnected from the stereo");
+                    break;
+                case BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED: {
+                    int st = i.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
+                    String what = st == BluetoothHeadset.STATE_AUDIO_CONNECTED ? "OPEN (stereo mic and speakers in use)"
+                            : st == BluetoothHeadset.STATE_AUDIO_DISCONNECTED ? "closed (phone mic in use)" : "connecting";
+                    AppLog.add("Bluetooth voice link: " + what);
+                    break;
+                }
+                case AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED: {
+                    int st = i.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1);
+                    if (st == AudioManager.SCO_AUDIO_STATE_CONNECTED) AppLog.add("This app's voice link: open");
+                    break;
+                }
+            }
+        }
+    };
+
+    /** When the phone connects to the stereo, give the stereo a few seconds, then nudge it if it hasn't connected. */
+    private void scheduleAutoNudge(String address) {
+        if (address == null || !Actions.prefs(this).getBoolean("auto_nudge", true)) return;
+        main.postDelayed(() -> {
+            if (session == null && running) {
+                AppLog.add("Stereo hasn't connected yet; nudging it");
+                nudgeAsync(address);
+            }
+        }, 8000);
+        main.postDelayed(() -> {
+            if (session == null && running) nudgeAsync(address);
+        }, 40000);
+    }
+
+    // ------------------------------------------------------------------ connection
+
+    private BluetoothAdapter adapter() {
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        return bm == null ? null : bm.getAdapter();
+    }
+
+    @SuppressLint("MissingPermission") // checked in MainActivity before starting
+    private void acceptLoop() {
+        while (!stopping) {
+            try {
+                BluetoothAdapter a = adapter();
+                if (a == null || !a.isEnabled()) {
+                    closeServer();
+                    setState("Bluetooth is off");
+                    Thread.sleep(3000);
+                    continue;
+                }
+                if (server == null) {
+                    server = a.listenUsingRfcommWithServiceRecord(SERVICE_NAME, PHONE_SERVICE_UUID);
+                    listening = server;
+                }
+                setState("Waiting for the stereo to connect");
+                BluetoothSocket s = server.accept();
+                socket = s;
+                BluetoothDevice dev = s.getRemoteDevice();
+                Actions.prefs(this).edit().putString("stereo_address", dev.getAddress()).apply();
+                AppLog.info.setLength(0);
+                AppLog.add("Stereo connected: " + dev.getName() + " " + dev.getAddress());
+                runSession(s);
+            } catch (InterruptedException e) {
+                return;
+            } catch (IOException | SecurityException e) {
+                if (stopping) return;
+                AppLog.add("Listening failed: " + e.getMessage());
+                closeServer();
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private void runSession(BluetoothSocket s) throws InterruptedException {
+        try {
+            CrpSession cs = new CrpSession(s.getInputStream(), s.getOutputStream(), new CrpSession.Listener() {
+                @Override
+                public void onLog(String line) {
+                    AppLog.add(line);
+                }
+
+                @Override
+                public void onState(String state) {
+                    setState(state);
+                }
+
+                @Override
+                public void onInfo(String key, String value) {
+                    if (!"Volume".equals(key)) AppLog.info.append(key).append(": ").append(value).append('\n');
+                    AppLog.notifyWatchers();
+                }
+
+                @Override
+                public void onButton(String name) {
+                    String result = Actions.run(CrpService.this, name);
+                    AppLog.lastButton = name;
+                    AppLog.lastAction = result;
+                    AppLog.add("BUTTON " + name + " -> " + result);
+                }
+
+                @Override
+                public void onAppStart(String text) {
+                    AppLog.add("Stereo asked the phone to start an app: '" + text + "'");
+                    onButton("APP_REQUEST");
+                }
+
+                @Override
+                public void onSourceChanged(int source) {
+                    AppLog.notifyWatchers();
+                    if (source == CrpSession.SOURCE_APP) MediaBridge.refresh();
+                }
+
+                @Override
+                public void onSessionStarted(CrpSession started) {
+                    Hub.session = started;
+                    MediaBridge.refresh();
+                    if (!MediaBridge.hasAccess(CrpService.this)) {
+                        AppLog.add("Tip: allow notification access so music and messages work with the stereo");
+                    }
+                }
+            }, sessionConfig);
+            session = cs;
+            cs.run();
+            AppLog.add("Session ended");
+        } catch (IOException e) {
+            AppLog.add("Session ended: " + e.getMessage());
+        } finally {
+            Hub.session = null;
+            session = null;
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+            socket = null;
+            AppLog.notifyWatchers();
+        }
+    }
+
+    private void nudgeAsync(String address) {
+        if (nudging || address == null) return;
+        nudging = true;
+        new Thread(() -> {
+            try {
+                nudge(address);
+            } finally {
+                nudging = false;
+            }
+        }, "crp-nudge").start();
+    }
+
+    /** Connects briefly to the stereo's setup service, which may prompt it to connect to the phone. */
+    @SuppressLint("MissingPermission")
+    private void nudge(String address) {
+        BluetoothAdapter a = adapter();
+        if (a == null) return;
+        BluetoothSocket s = null;
+        try {
+            BluetoothDevice d = a.getRemoteDevice(address);
+            AppLog.add("Nudging " + d.getName() + " " + address);
+            s = d.createRfcommSocketToServiceRecord(STEREO_NUDGE_UUID);
+            s.connect();
+            AppLog.add("Nudge connected; waiting for the stereo to connect back");
+            for (int i = 0; i < 200 && session == null && !stopping; i++) Thread.sleep(100);
+        } catch (IOException | SecurityException | InterruptedException e) {
+            AppLog.add("Nudge failed: " + e.getMessage());
+        } finally {
+            if (s != null) try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private void closeQuietly() {
+        CrpSession cs = session;
+        if (cs != null) cs.close();
+        BluetoothSocket s = socket;
+        if (s != null) try {
+            s.close();
+        } catch (IOException ignored) {
+        }
+        closeServer();
+    }
+
+    private void closeServer() {
+        BluetoothServerSocket sv = server;
+        server = null;
+        if (sv != null) try {
+            sv.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void setState(String s) {
+        if (s.equals(AppLog.state)) return;
+        AppLog.state = s;
+        AppLog.notifyWatchers();
+        if (running) getSystemService(NotificationManager.class).notify(1, notification(s));
+    }
+
+    private Notification notification(String text) {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle("SPH Buttons")
+                .setContentText(text)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .build();
+    }
+}
