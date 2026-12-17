@@ -24,8 +24,6 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -33,7 +31,6 @@ import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -47,7 +44,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import app.sphbuttons.crp.Buttons;
 import app.sphbuttons.crp.CrpSession;
 
 public class MainActivity extends Activity implements AppLog.Watcher {
@@ -129,8 +125,13 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         check("auto_nudge", true, "Ask the stereo to connect if it doesn't by itself");
 
         heading("Button actions");
-        note("Short and long presses can do different things. MEDIA_ buttons come from the stereo when its source is App.");
-        for (String name : Buttons.ALL) mappingRow(name);
+        note("Tap a button to change what it does. Holding a button can do something different from a short press.");
+        for (String name : STEREO_BUTTONS) mappingRow(name);
+        heading("Knob");
+        for (String name : KNOB) mappingRow(name);
+        heading("Media buttons");
+        note("Sent by the stereo while its source is App.");
+        for (String name : MEDIA) mappingRow(name);
 
         heading("Log");
         row = row();
@@ -352,30 +353,69 @@ public class MainActivity extends Activity implements AppLog.Watcher {
 
     // ------------------------------------------------------------------ settings rows
 
-    private void mappingRow(String name) {
-        LinearLayout r = row();
-        TextView t = new TextView(this);
-        t.setText(name);
-        t.setTypeface(Typeface.MONOSPACE);
-        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        r.addView(t);
-        Spinner s = new Spinner(this);
-        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Actions.LABELS));
-        String current = Actions.actionFor(this, name);
-        for (int i = 0; i < Actions.IDS.length; i++) if (Actions.IDS[i].equals(current)) s.setSelection(i);
-        s.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f));
-        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                Actions.prefs(MainActivity.this).edit().putString("map_" + name, Actions.IDS[pos]).apply();
-            }
+    static final String[] STEREO_BUTTONS = {
+            "NAVI", "NAVI_LONG", "MUSIC", "MUSIC_LONG", "PHONE", "PHONE_LONG", "MAIL", "MAIL_LONG",
+            "VOICE", "VOICE_LONG", "BACK", "BACK_LONG", "APP", "AV",
+    };
+    static final String[] KNOB = {"KNOB_PUSH", "KNOB_RIGHT", "KNOB_LEFT"};
+    static final String[] MEDIA = {
+            "MEDIA_PLAY_PAUSE", "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS",
+            "MEDIA_FAST_FORWARD", "MEDIA_REWIND", "APP_REQUEST",
+    };
 
-            @Override
-            public void onNothingSelected(AdapterView<?> p) {
-            }
+    /** Plain-language name for a stereo button event. */
+    static String buttonName(String name) {
+        switch (name) {
+            case "NAVI": return "Navi";
+            case "NAVI_LONG": return "Navi (hold)";
+            case "MUSIC": return "Music";
+            case "MUSIC_LONG": return "Music (hold)";
+            case "PHONE": return "Phone";
+            case "PHONE_LONG": return "Phone (hold)";
+            case "MAIL": return "Messages";
+            case "MAIL_LONG": return "Messages (hold)";
+            case "VOICE": return "Mic";
+            case "VOICE_LONG": return "Mic (hold)";
+            case "BACK": return "Back";
+            case "BACK_LONG": return "Back (hold)";
+            case "APP": return "App";
+            case "AV": return "App (hold)";
+            case "KNOB_PUSH": return "Push knob";
+            case "KNOB_RIGHT": return "Turn knob right";
+            case "KNOB_LEFT": return "Turn knob left";
+            case "MEDIA_PLAY_PAUSE": return "Play/pause";
+            case "MEDIA_PLAY": return "Play";
+            case "MEDIA_PAUSE": return "Pause";
+            case "MEDIA_NEXT": return "Next track";
+            case "MEDIA_PREVIOUS": return "Previous track";
+            case "MEDIA_FAST_FORWARD": return "Fast forward";
+            case "MEDIA_REWIND": return "Rewind";
+            case "APP_REQUEST": return "Stereo asks to open an app";
+            default: return name;
+        }
+    }
+
+    private String mappingText(String name) {
+        return buttonName(name) + "  \u2192  " + Actions.label(Actions.actionFor(this, name));
+    }
+
+    /** One full-width button per stereo button; tapping it shows the list of actions. */
+    private void mappingRow(String name) {
+        Button b = wideButton(mappingText(name), null);
+        b.setOnClickListener(v -> {
+            String current = Actions.actionFor(this, name);
+            int sel = 0;
+            for (int i = 0; i < Actions.IDS.length; i++) if (Actions.IDS[i].equals(current)) sel = i;
+            new AlertDialog.Builder(this)
+                    .setTitle(buttonName(name))
+                    .setSingleChoiceItems(Actions.LABELS, sel, (d, which) -> {
+                        Actions.prefs(this).edit().putString("map_" + name, Actions.IDS[which]).apply();
+                        b.setText(mappingText(name));
+                        d.dismiss();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
         });
-        r.addView(s);
-        root.addView(r);
     }
 
     private void field(String label, String key, int inputType) {
@@ -420,12 +460,8 @@ public class MainActivity extends Activity implements AppLog.Watcher {
 
     private void appField(String label, String key, String def) {
         SharedPreferences p = Actions.prefs(this);
-        LinearLayout r = row();
-        TextView t = new TextView(this);
-        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        t.setText(label + ": " + appName(p.getString(key, def)));
-        r.addView(t);
-        button(r, "Choose", v -> {
+        Button b = wideButton(label + ":  " + appName(p.getString(key, def)), null);
+        b.setOnClickListener(v -> {
             Intent q = new Intent(Intent.ACTION_MAIN);
             q.addCategory(Intent.CATEGORY_LAUNCHER);
             List<ResolveInfo> apps = getPackageManager().queryIntentActivities(q, 0);
@@ -436,10 +472,9 @@ public class MainActivity extends Activity implements AppLog.Watcher {
             for (int i = 0; i < labels.length; i++) labels[i] = items.get(i)[0];
             new AlertDialog.Builder(this).setTitle(label).setItems(labels, (d, which) -> {
                 p.edit().putString(key, items.get(which)[1]).apply();
-                t.setText(label + ": " + items.get(which)[0]);
-            }).show();
+                b.setText(label + ":  " + items.get(which)[0]);
+            }).setNegativeButton("Cancel", null).show();
         });
-        root.addView(r);
     }
 
     private String appName(String pkg) {
