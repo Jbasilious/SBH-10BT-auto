@@ -55,13 +55,27 @@ public final class MediaBridge {
         }
     };
 
+    private static boolean ticking;
+
+    /** Track time for the stereo, every second, only while a stereo is connected (no wake-ups otherwise). */
     private static final Runnable tick = new Runnable() {
         @Override
         public void run() {
             sendTime(false);
-            main.postDelayed(this, 1000);
+            if (Hub.connected()) {
+                main.postDelayed(this, 1000);
+            } else {
+                ticking = false;
+            }
         }
     };
+
+    private static void startTicking() {
+        if (ticking) return;
+        ticking = true;
+        main.removeCallbacks(tick);
+        main.post(tick);
+    }
 
     static ComponentName listenerName(Context c) {
         return new ComponentName(c, PhoneListener.class);
@@ -82,8 +96,8 @@ public final class MediaBridge {
                 msm.addOnActiveSessionsChangedListener(sessionsChanged, listenerName(app), main);
                 attached = true;
                 pickController();
-                main.removeCallbacks(tick);
-                main.post(tick);
+                ticking = false;
+                startTicking();
                 AppLog.add("Music apps: watching media sessions");
             } catch (SecurityException e) {
                 AppLog.add("Music apps: no notification access yet");
@@ -100,6 +114,7 @@ public final class MediaBridge {
         wasPlaying = false;
         nowPlaying = "";
         pendingPlayUntil = 0;
+        ticking = false;
     }
 
     public static void detach() {
@@ -108,6 +123,7 @@ public final class MediaBridge {
             if (current != null) current.unregisterCallback(callback);
             current = null;
             attached = false;
+            ticking = false;
             main.removeCallbacks(tick);
         });
     }
@@ -190,6 +206,7 @@ public final class MediaBridge {
         main.post(() -> {
             lastInfoKey = "";
             pickController();
+            startTicking();
         });
     }
 

@@ -60,6 +60,7 @@ public class CrpService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Thread acceptThread;
     private volatile boolean stopping;
+    private final Object bluetoothOn = new Object();
     private volatile boolean nudging;
     private volatile BluetoothServerSocket server;
     private volatile BluetoothSocket socket;
@@ -195,6 +196,11 @@ public class CrpService extends Service {
                 case BluetoothAdapter.ACTION_STATE_CHANGED: {
                     int st = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
                     if (st == BluetoothAdapter.STATE_TURNING_OFF || st == BluetoothAdapter.STATE_OFF) stereoGone("Bluetooth turned off");
+                    if (st == BluetoothAdapter.STATE_ON) {
+                        synchronized (bluetoothOn) {
+                            bluetoothOn.notifyAll();
+                        }
+                    }
                     break;
                 }
                 case BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED: {
@@ -262,7 +268,10 @@ public class CrpService extends Service {
                 if (a == null || !a.isEnabled()) {
                     closeServer();
                     setState("Bluetooth is off");
-                    Thread.sleep(3000);
+                    // no polling: sleep until Android says Bluetooth is on (or a minute, as a safety net)
+                    synchronized (bluetoothOn) {
+                        bluetoothOn.wait(60_000);
+                    }
                     continue;
                 }
                 if (server == null) {
