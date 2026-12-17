@@ -61,7 +61,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="SPH Buttons"
-        android:theme="@android:style/Theme.DeviceDefault">
+        android:theme="@style/Theme.SphButtons">
 
         <activity
             android:name=".MainActivity"

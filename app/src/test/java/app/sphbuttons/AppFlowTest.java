@@ -39,6 +39,7 @@ import java.util.function.BooleanSupplier;
 
 import app.sphbuttons.crp.CrpSession;
 import app.sphbuttons.crp.Frame;
+import app.sphbuttons.ui.AppState;
 
 /**
  * Runs the real app (service, actions, message handling) against a pretend stereo
@@ -286,7 +287,8 @@ public class AppFlowTest {
         connectStereo();
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
         assertNotNull(a);
-        a.onChanged();
+        AppState.bump();
+        shadowOf(Looper.getMainLooper()).idle();
     }
 
     @Test

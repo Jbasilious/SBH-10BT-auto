@@ -75,6 +75,7 @@ public final class AppLog {
 
     public static void notifyWatchers() {
         main.post(() -> {
+            app.sphbuttons.ui.AppState.bump(); // Compose screens refresh from this
             for (Watcher w : watchers) w.onChanged();
         });
     }

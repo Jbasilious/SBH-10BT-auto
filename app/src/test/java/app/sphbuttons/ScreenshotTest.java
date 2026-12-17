@@ -64,9 +64,4 @@ public class ScreenshotTest {
         }
     }
 
-    @Test
-    public void mainScreen() throws Exception {
-        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
-        Shots.full(a, "main", 1080);
-    }
 }

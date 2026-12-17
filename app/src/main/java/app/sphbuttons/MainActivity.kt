@@ -1,0 +1,738 @@
+package app.sphbuttons
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.MediaStore
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.sphbuttons.crp.CrpSession
+import app.sphbuttons.ui.AppIcon
+import app.sphbuttons.ui.SectionTitle
+import app.sphbuttons.ui.SphTheme
+import app.sphbuttons.ui.appLabel
+import app.sphbuttons.ui.observeApp
+import app.sphbuttons.ui.rememberPrefBoolean
+import app.sphbuttons.ui.rememberPrefString
+import java.io.File
+import java.io.FileInputStream
+import java.net.Inet4Address
+
+/** Settings: connection status, setup, apps, button actions, testing and the log. Material 3 in Compose. */
+class MainActivity : ComponentActivity() {
+    private val askPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (hasBluetoothPermission() && !CrpService.running && autoStart()) CrpService.start(this)
+        app.sphbuttons.ui.AppState.bump()
+    }
+    private val askCall = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        app.sphbuttons.ui.AppState.bump()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppLog.init(this)
+        enableEdgeToEdge()
+        val crash = App.takeLastCrash(this)
+        setContent {
+            val wallpaper by rememberPrefBoolean("wallpaper_colors", true)
+            SphTheme(wallpaperColors = wallpaper) { SettingsScreen(this, crash) }
+        }
+        askPermissions()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!CrpService.running && hasBluetoothPermission() && autoStart()) CrpService.start(this)
+        app.sphbuttons.ui.AppState.bump()
+    }
+
+    private fun autoStart() = Actions.prefs(this).getBoolean("start_on_boot", true)
+
+    fun askPermissions() {
+        val need = buildList {
+            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (need.isNotEmpty()) askPerms.launch(need.toTypedArray())
+    }
+
+    fun askCallPermission() = askCall.launch(Manifest.permission.CALL_PHONE)
+
+    fun hasBluetoothPermission() = Build.VERSION.SDK_INT < 31 ||
+        checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    fun hasCallPermission() = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+
+    fun toggleService() {
+        if (CrpService.running) {
+            CrpService.stop(this)
+            CrpService.running = false
+        } else {
+            if (!hasBluetoothPermission()) {
+                Toast.makeText(this, "Allow 'Nearby devices' first", Toast.LENGTH_LONG).show()
+                askPermissions()
+                return
+            }
+            CrpService.start(this)
+        }
+        app.sphbuttons.ui.AppState.bump()
+    }
+
+    /** Paired Bluetooth devices: (name, address). */
+    @SuppressLint("MissingPermission")
+    fun bondedDevices(): List<Pair<String, String>> {
+        if (!hasBluetoothPermission()) {
+            askPermissions()
+            return emptyList()
+        }
+        val a = getSystemService(BluetoothManager::class.java)?.adapter
+        if (a == null || !a.isEnabled) {
+            Toast.makeText(this, "Turn on Bluetooth first", Toast.LENGTH_LONG).show()
+            return emptyList()
+        }
+        return a.bondedDevices.map { (it.name ?: it.address) to it.address }
+    }
+
+    fun nudge(address: String) {
+        startForegroundService(Intent(this, CrpService::class.java).setAction(CrpService.ACTION_NUDGE).putExtra(CrpService.EXTRA_ADDRESS, address))
+    }
+
+    fun setTestServer(on: Boolean) {
+        if (on && !hasBluetoothPermission()) {
+            askPermissions()
+            return
+        }
+        startForegroundService(Intent(this, CrpService::class.java).setAction(CrpService.ACTION_TEST_SERVER).putExtra(CrpService.EXTRA_ON, on))
+        CrpService.testServerOn = on
+        app.sphbuttons.ui.AppState.bump()
+    }
+
+    fun open(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Couldn't open that setting on this phone", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun appSettings(pkg: String = packageName) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+
+    @SuppressLint("BatteryLife")
+    fun askBattery() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        else open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+    }
+
+    fun ignoringBattery() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    fun installed(pkg: String) = try {
+        packageManager.getApplicationInfo(pkg, 0); true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    /** The phone's IPv4 address on Wi-Fi, for the PC simulator. */
+    fun wifiAddress(): String? = try {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.getLinkProperties(cm.activeNetwork)?.linkAddresses
+            ?.map { it.address }?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    private fun readLog(): String {
+        val f: File = AppLog.file() ?: return ""
+        if (!f.exists()) return ""
+        return try {
+            FileInputStream(f).use { input ->
+                val skip = maxOf(0L, f.length() - 2_000_000)
+                input.skip(skip)
+                String(input.readBytes(), Charsets.UTF_8)
+            }
+        } catch (e: Exception) {
+            "could not read log: $e"
+        }
+    }
+
+    fun saveLog() {
+        if (Build.VERSION.SDK_INT < 29) {
+            shareLog()
+            return
+        }
+        val name = "sph-buttons-log-${System.currentTimeMillis()}.txt"
+        val v = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
+        if (uri == null) {
+            Toast.makeText(this, "Could not save", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            contentResolver.openOutputStream(uri)?.use { it.write(readLog().toByteArray(Charsets.UTF_8)) }
+            Toast.makeText(this, "Saved to Downloads as $name", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not save: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun shareLog() {
+        var text = readLog()
+        if (text.length > 400_000) text = text.substring(text.length - 400_000)
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "SPH Buttons log").putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(Intent.createChooser(i, "Share log"))
+    }
+
+    companion object {
+        const val SMART_SYNC = "jp.pioneer.carsync"
+
+        val STEREO_BUTTONS = listOf("NAVI", "NAVI_LONG", "MUSIC", "MUSIC_LONG", "PHONE", "PHONE_LONG", "MAIL", "MAIL_LONG",
+            "VOICE", "VOICE_LONG", "BACK", "BACK_LONG", "APP", "AV")
+        val KNOB = listOf("KNOB_PUSH", "KNOB_RIGHT", "KNOB_LEFT")
+        val MEDIA = listOf("MEDIA_PLAY_PAUSE", "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS",
+            "MEDIA_FAST_FORWARD", "MEDIA_REWIND", "APP_REQUEST")
+
+        /** Plain-language name for a stereo button event. */
+        @JvmStatic
+        fun buttonName(name: String): String = when (name) {
+            "NAVI" -> "Navi"
+            "NAVI_LONG" -> "Navi (hold)"
+            "MUSIC" -> "Music"
+            "MUSIC_LONG" -> "Music (hold)"
+            "PHONE" -> "Phone"
+            "PHONE_LONG" -> "Phone (hold)"
+            "MAIL" -> "Messages"
+            "MAIL_LONG" -> "Messages (hold)"
+            "VOICE" -> "Mic"
+            "VOICE_LONG" -> "Mic (hold)"
+            "BACK" -> "Back"
+            "BACK_LONG" -> "Back (hold)"
+            "APP" -> "App"
+            "AV" -> "App (hold)"
+            "KNOB_PUSH" -> "Push knob"
+            "KNOB_RIGHT" -> "Turn knob right"
+            "KNOB_LEFT" -> "Turn knob left"
+            "MEDIA_PLAY_PAUSE" -> "Play/pause"
+            "MEDIA_PLAY" -> "Play"
+            "MEDIA_PAUSE" -> "Pause"
+            "MEDIA_NEXT" -> "Next track"
+            "MEDIA_PREVIOUS" -> "Previous track"
+            "MEDIA_FAST_FORWARD" -> "Fast forward"
+            "MEDIA_REWIND" -> "Rewind"
+            "APP_REQUEST" -> "Stereo asks to open an app"
+            else -> name
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- screen
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(a: MainActivity, initialCrash: String?) {
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var crash by remember { mutableStateOf(initialCrash) }
+    var mappingFor by remember { mutableStateOf<String?>(null) }
+    var appPickerFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var stereoPicker by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    observeApp()
+
+    Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        topBar = {
+            TopAppBar(
+                title = { Text("SPH Buttons") },
+                scrollBehavior = scroll,
+                colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+            )
+        },
+    ) { pad ->
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 32.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item { StatusCard(a, onConnect = { stereoPicker = a.bondedDevices().takeIf { it.isNotEmpty() } }) }
+            item { CarScreenGroup(a) }
+            item { SetupGroup(a) }
+            item { StereoGroup() }
+            item { AppsGroup(a) { label, key -> appPickerFor = label to key } }
+            item { MusicGroup() }
+            item { VoiceGroup() }
+            item { MessagesGroup() }
+            item { ConnectionGroup() }
+            item { ButtonsGroup("Button actions", "Tap a button to change what it does. Holding a button can do something different from a short press.", MainActivity.STEREO_BUTTONS) { mappingFor = it } }
+            item { ButtonsGroup("Knob", "While the car screen is open, the knob moves around it instead (see Car screen).", MainActivity.KNOB) { mappingFor = it } }
+            item { ButtonsGroup("Media buttons", "Sent by the stereo while its source is App.", MainActivity.MEDIA) { mappingFor = it } }
+            item { TestingGroup(a) }
+            item { LogGroup(a) }
+        }
+    }
+
+    mappingFor?.let { button -> MappingDialog(button) { mappingFor = null } }
+    appPickerFor?.let { (label, key) -> AppPickerDialog(label, key) { appPickerFor = null } }
+    stereoPicker?.let { devices ->
+        AlertDialog(
+            onDismissRequest = { stereoPicker = null },
+            title = { Text("Which device is your stereo?") },
+            text = {
+                Column {
+                    devices.forEach { (name, addr) ->
+                        ListItem(
+                            headlineContent = { Text(name) },
+                            supportingContent = { Text(addr) },
+                            modifier = Modifier.clickable { stereoPicker = null; a.nudge(addr) },
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { stereoPicker = null }) { Text("Cancel") } },
+        )
+    }
+    crash?.let { report ->
+        val first = report.lines().getOrNull(1) ?: report
+        AlertDialog(
+            onDismissRequest = { crash = null },
+            title = { Text("SPH Buttons stopped unexpectedly last time") },
+            text = { Text("The details are in the log:\n\n$first\n\nSave the log and send it so it can be fixed.") },
+            confirmButton = { Button(onClick = { crash = null; a.saveLog() }) { Text("Save log") } },
+            dismissButton = { TextButton(onClick = { crash = null }) { Text("Later") } },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- building blocks
+
+/** A titled group of settings on a rounded surface. */
+@Composable
+fun SettingsGroup(title: String, note: String? = null, content: @Composable () -> Unit) {
+    Column {
+        SectionTitle(title, Modifier.padding(start = 4.dp, bottom = 8.dp))
+        if (note != null) {
+            Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp))
+        }
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Column(Modifier.padding(vertical = 4.dp)) { content() } }
+    }
+}
+
+private val rowColors @Composable get() = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+
+@Composable
+fun SwitchRow(title: String, key: String, default: Boolean, subtitle: String? = null) {
+    var on by rememberPrefBoolean(key, default)
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = subtitle?.let { { Text(it) } },
+        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        colors = rowColors,
+        modifier = Modifier.toggleable(value = on, role = Role.Switch) { on = it },
+    )
+}
+
+@Composable
+fun RadioRows(key: String, default: String, options: List<Pair<String, String>>) {
+    var value by rememberPrefString(key, default)
+    options.forEach { (v, label) ->
+        ListItem(
+            headlineContent = { Text(label) },
+            leadingContent = { RadioButton(selected = value == v, onClick = null) },
+            colors = rowColors,
+            modifier = Modifier.selectable(selected = value == v, role = Role.RadioButton) { value = v },
+        )
+    }
+}
+
+@Composable
+fun ClickRow(title: String, subtitle: String? = null, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = subtitle?.let { { Text(it) } },
+        leadingContent = leading,
+        trailingContent = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        colors = rowColors,
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+}
+
+@Composable
+fun TextPref(label: String, key: String, keyboard: KeyboardType = KeyboardType.Text, supporting: String? = null) {
+    var value by rememberPrefString(key, "")
+    OutlinedTextField(
+        value = value,
+        onValueChange = { value = it },
+        label = { Text(label) },
+        supportingText = supporting?.let { { Text(it) } },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun StepMark(done: Boolean) {
+    if (done) {
+        Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_done), contentDescription = "Done", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+        }
+    } else {
+        Box(Modifier.size(28.dp).border(2.dp, MaterialTheme.colorScheme.outline, CircleShape))
+    }
+}
+
+@Composable
+private fun icon(res: Int): Painter = painterResource(res)
+
+// ---------------------------------------------------------------------------------------------- groups
+
+@Composable
+fun StatusCard(a: MainActivity, onConnect: () -> Unit) {
+    observeApp()
+    val running = CrpService.running
+    Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (running) AppLog.state else "Not running", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text("Last button: ${AppLog.lastButton}", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (AppLog.lastAction.isNotEmpty()) Text(AppLog.lastAction, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            val np = MediaBridge.nowPlaying
+            if (np.isNotEmpty()) Text("Now playing: $np", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (Messages.latestText.isNotEmpty()) {
+                Text("Latest message: ${Messages.latestFrom} (${Messages.latestApp})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { a.toggleService() }) { Text(if (running) "Stop" else "Start") }
+                FilledTonalButton(onClick = onConnect) { Text("Connect to stereo") }
+            }
+        }
+    }
+}
+
+@Composable
+fun CarScreenGroup(a: MainActivity) {
+    SettingsGroup("Car screen", "A driving-friendly screen with navigation, music, calls and messages, and a bar that stays on top of other apps while you drive.") {
+        ListItem(
+            headlineContent = { Text("Open the car screen") },
+            leadingContent = { Icon(icon(R.drawable.ic_home), contentDescription = null) },
+            colors = rowColors,
+            modifier = Modifier.clickable { CarActivity.open(a, CarActivity.HOME) },
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SwitchRow("Open it when the stereo connects", "car_auto", true)
+        SwitchRow("Car bar over other apps", "car_bar", true, "Maps, Spotify and others")
+        RadioRows("car_bar_side", "right", listOf("right" to "Car bar on the right edge", "left" to "Car bar on the left edge"))
+        SwitchRow("Show on top of the lock screen", "car_over_lock", true)
+        SwitchRow("Read my voice replies back before sending", "read_back", true)
+        SwitchRow("Stereo knob moves around the car screen", "knob_screen", true, "While the car screen is open")
+        SwitchRow("Use wallpaper colors", "wallpaper_colors", true, if (Build.VERSION.SDK_INT >= 31) "Material You, here and on the car screen" else "Needs Android 12 or newer")
+    }
+}
+
+@Composable
+fun SetupGroup(a: MainActivity) {
+    observeApp()
+    SettingsGroup("Setup", "Each step only needs doing once.") {
+        val c = LocalContext.current
+        ListItem(headlineContent = { Text("Nearby devices and notifications permission") }, leadingContent = { StepMark(a.hasBluetoothPermission()) },
+            colors = rowColors, modifier = Modifier.clickable { a.askPermissions() })
+        val access = MediaBridge.hasAccess(c)
+        ListItem(headlineContent = { Text("Notification access") }, supportingContent = { Text("Music and message apps") },
+            leadingContent = { StepMark(access) }, colors = rowColors,
+            modifier = Modifier.clickable { a.open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
+        if (!access) {
+            ListItem(
+                headlineContent = { Text("Switch greyed out?") },
+                supportingContent = { Text("Tap here, then \u22EE (top right) \u2192 Allow restricted settings, and try again") },
+                leadingContent = { Spacer(Modifier.size(28.dp)) },
+                colors = rowColors,
+                modifier = Modifier.clickable { a.open(a.appSettings()) },
+            )
+        }
+        ListItem(headlineContent = { Text("Allow opening apps from the background") }, leadingContent = { StepMark(Settings.canDrawOverlays(c)) },
+            colors = rowColors, modifier = Modifier.clickable { a.open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${c.packageName}"))) })
+        ListItem(headlineContent = { Text("Keep running in the background") }, supportingContent = { Text("No battery limits") },
+            leadingContent = { StepMark(a.ignoringBattery()) }, colors = rowColors, modifier = Modifier.clickable { a.askBattery() })
+        if (a.installed(MainActivity.SMART_SYNC)) {
+            ListItem(
+                headlineContent = { Text("Smart Sync is installed") },
+                supportingContent = { Text("Tap to disable or force stop it, or it may answer the stereo instead of this app.") },
+                leadingContent = { Icon(icon(R.drawable.ic_close), contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.errorContainer,
+                    headlineColor = MaterialTheme.colorScheme.onErrorContainer, supportingColor = MaterialTheme.colorScheme.onErrorContainer),
+                modifier = Modifier.clickable { a.open(a.appSettings(MainActivity.SMART_SYNC)) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StereoGroup() {
+    observeApp()
+    val s = Hub.session
+    val connected = s != null && s.isStarted
+    SettingsGroup("Stereo") {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (connected && s!!.currentSource() >= 0) "Source: ${CrpSession.sourceName(s.currentSource())}" else "Not connected",
+                style = MaterialTheme.typography.titleMedium)
+            if (connected) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    s!!.supportedSources().filter { it != 8 && it != 13 && it != 14 }.forEach { code ->
+                        FilterChip(
+                            selected = s.currentSource() == code,
+                            onClick = { Hub.send("Source switch") { it.switchSource(code) } },
+                            label = { Text(CrpSession.sourceName(code)) },
+                        )
+                    }
+                }
+            }
+            val info = AppLog.info.toString().trim()
+            if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun AppsGroup(a: MainActivity, pick: (String, String) -> Unit) {
+    observeApp()
+    val c = LocalContext.current
+    SettingsGroup("Your apps") {
+        for ((label, key, def) in listOf(Triple("Navigation app", "nav_package", Actions.MAPS), Triple("Music app", "music_package", "com.spotify.music"), Triple("Custom app", "custom_package", ""))) {
+            val pkg = Actions.prefs(c).getString(key, def) ?: ""
+            ClickRow(label, if (pkg.isEmpty()) "None" else if (a.installed(pkg)) appLabel(c, pkg) else "$pkg (not installed)",
+                leading = { if (pkg.isNotEmpty()) AppIcon(c, pkg, 40.dp) else Spacer(Modifier.size(40.dp)) }) { pick(label, key) }
+        }
+        TextPref("Home address", "home_address", supporting = "For \u201CNavigate to home address\u201D")
+        TextPref("Favorite phone number", "favorite_number", KeyboardType.Phone)
+        ListItem(
+            headlineContent = { Text("Allow direct calls") },
+            supportingContent = { Text("Optional: \u201CCall favorite\u201D calls straight away instead of opening the dialer") },
+            leadingContent = { StepMark(a.hasCallPermission()) },
+            colors = rowColors,
+            modifier = Modifier.clickable { a.askCallPermission() },
+        )
+    }
+}
+
+@Composable
+fun MusicGroup() = SettingsGroup("Music", "When a music app starts playing and the stereo is on radio or off:") {
+    RadioRows("auto_source", "bt", listOf("bt" to "Switch the stereo to Bluetooth audio", "app" to "Switch to its App source (shows song details)", "none" to "Don't switch"))
+}
+
+@Composable
+fun VoiceGroup() = SettingsGroup("Voice", "Phone calls always use the stereo for both sound and microphone while the phone is connected to it. That's how Bluetooth calling works, so without a stereo mic, take calls on the phone.") {
+    RadioRows("mic", "phone", listOf("phone" to "Phone's microphone", "stereo" to "Stereo's microphone (needs a mic plugged into the stereo)"))
+}
+
+@Composable
+fun MessagesGroup() = SettingsGroup("Messages", "Works with texting and chat apps (Messages, WhatsApp, Telegram, Signal, Messenger and others). Hold the messages button to hear the latest one.") {
+    SwitchRow("Show new messages on the stereo", "message_alert", true)
+    SwitchRow("Read new messages aloud automatically", "read_messages", false)
+    SwitchRow("Switch the stereo to its speech source while reading", "reading_source", true)
+    SwitchRow("Auto-reply while driving", "auto_reply", false, "Once per person per drive, never to group chats")
+    TextPref("Auto-reply text", "auto_reply_text", supporting = "Blank for \u201C${AutoReply.DEFAULT_TEXT}\u201D")
+}
+
+@Composable
+fun ConnectionGroup() = SettingsGroup("Connection") {
+    SwitchRow("Start automatically", "start_on_boot", true, "After a restart, and when the phone connects to the stereo")
+    SwitchRow("Ask the stereo to connect if it doesn't by itself", "auto_nudge", true)
+}
+
+@Composable
+fun ButtonsGroup(title: String, note: String, buttons: List<String>, edit: (String) -> Unit) {
+    observeApp()
+    val c = LocalContext.current
+    SettingsGroup(title, note) {
+        buttons.forEach { b ->
+            ListItem(
+                headlineContent = { Text(MainActivity.buttonName(b)) },
+                trailingContent = { Text(Actions.label(Actions.actionFor(c, b)), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium) },
+                colors = rowColors,
+                modifier = Modifier.clickable { edit(b) },
+            )
+        }
+    }
+}
+
+@Composable
+fun TestingGroup(a: MainActivity) {
+    observeApp()
+    SettingsGroup("Testing", "For testing at home with the PC stereo simulator (tools/stereo_sim.py). Turn it off when you're done: while it's on, anyone on your Wi-Fi network could press the app's buttons.") {
+        val on = CrpService.testServerOn
+        ListItem(
+            headlineContent = { Text("Test stereo over Wi-Fi") },
+            supportingContent = if (on) ({ Text("On the PC run:  python stereo_sim.py ${a.wifiAddress() ?: "<phone's Wi-Fi address>"}", fontFamily = FontFamily.Monospace) }) else null,
+            trailingContent = { Switch(checked = on, onCheckedChange = null) },
+            colors = rowColors,
+            modifier = Modifier.toggleable(value = on, role = Role.Switch) { a.setTestServer(it) },
+        )
+    }
+}
+
+@Composable
+fun LogGroup(a: MainActivity) {
+    observeApp()
+    SettingsGroup("Log") {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = { a.saveLog() }) { Text("Save to Downloads") }
+            OutlinedButton(onClick = { a.shareLog() }) { Text("Share") }
+            TextButton(onClick = { AppLog.clear() }) { Text("Clear") }
+        }
+        SelectionContainer {
+            Text(AppLog.recent(80), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp).heightIn(min = 40.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- dialogs
+
+@Composable
+fun MappingDialog(button: String, close: () -> Unit) {
+    val c = LocalContext.current
+    val current = Actions.actionFor(c, button)
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(MainActivity.buttonName(button)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(Actions.IDS.indices.toList()) { i ->
+                    val id = Actions.IDS[i]
+                    ListItem(
+                        headlineContent = { Text(Actions.LABELS[i]) },
+                        leadingContent = { RadioButton(selected = id == current, onClick = null) },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        modifier = Modifier.selectable(selected = id == current, role = Role.RadioButton) {
+                            Actions.prefs(c).edit().putString("map_$button", id).apply()
+                            app.sphbuttons.ui.AppState.bump()
+                            close()
+                        },
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun AppPickerDialog(label: String, key: String, close: () -> Unit) {
+    val c = LocalContext.current
+    val apps = remember {
+        val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        c.packageManager.queryIntentActivities(q, 0)
+            .map { it.loadLabel(c.packageManager).toString() to it.activityInfo.packageName }
+            .distinctBy { it.second }.filter { it.second != c.packageName }
+            .sortedBy { it.first.lowercase() }
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(label) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(apps) { (name, pkg) ->
+                    ListItem(
+                        headlineContent = { Text(name) },
+                        leadingContent = { AppIcon(c, pkg, 36.dp) },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        modifier = Modifier.clickable {
+                            Actions.prefs(c).edit().putString(key, pkg).apply()
+                            app.sphbuttons.ui.AppState.bump()
+                            close()
+                        },
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
+}
