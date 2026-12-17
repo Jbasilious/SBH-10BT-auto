@@ -39,7 +39,7 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest -Psdks=26,28,30,31,33,35,36
 
       - name: App tests on Android 14
-        run: ./gradlew --no-daemon testDebugUnitTest -Psdks=34 -ProbolectricVersion=4.14.1
+        run: ./gradlew --no-daemon testDebugUnitTest -Psdks=34 -ProbolectricVersion=4.17
 
       - name: Signing key from secrets
         if: env.HAS_SIGNING_KEY == 'true'

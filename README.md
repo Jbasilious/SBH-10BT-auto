@@ -18,7 +18,10 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
 ## Layout
 
 - `app/src/main/java/app/sphbuttons/crp/`: the protocol (framing, handshake, keep-alive, events). Plain Java.
-- `app/src/main/java/app/sphbuttons/`: the Android service, button actions and settings screen.
+- `app/src/main/java/app/sphbuttons/`: the Android service, button actions, music, messages and voice (Java),
+  and the screens (Kotlin, Jetpack Compose, Material 3 Expressive):
+  `MainActivity.kt` (settings), `CarActivity.kt` (car screen), `CarBar.kt` (floating toolbar over other apps).
+- `app/src/main/java/app/sphbuttons/ui/`: theme (wallpaper colors on Android 12+), state bridge, shared pieces.
 - `test/SimulatedStereoTest.java`: runs the protocol code against a simulated stereo on a computer.
 - `app/src/test/`: Robolectric tests of the whole app (buttons, messages, music, car screen) against a
   simulated stereo, and renders of the car screen to `build/shots/`.
@@ -31,6 +34,8 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
   moving (no shortened lists, hidden text or disabled buttons), even though the stereo reports the
   parking brake.
 - **Phone microphone by default.** The stereo has no microphone connected; the stereo mic is an option.
+- **Jetpack Compose with Material 3 Expressive** for every screen, with the phone's wallpaper colors.
+  The car screen and car bar are always dark.
 
 ## Testing at home with the PC stereo simulator
 
@@ -56,12 +61,14 @@ java -cp build/test SimulatedStereoTest
 # ... on Android 8, 9, 11, 12, 13, 15, 16 and 17
 ./gradlew testDebugUnitTest -Psdks=26,28,30,31,33,35,36,37
 # ... on Android 14 (needs the older Robolectric)
-./gradlew testDebugUnitTest -Psdks=34 -ProbolectricVersion=4.14.1
+./gradlew testDebugUnitTest -Psdks=34 -ProbolectricVersion=4.17
 
-./gradlew assembleRelease   # needs the Android SDK (platform 34); APK in app/build/outputs/apk/release/
+./gradlew assembleRelease   # APK in app/build/outputs/apk/release/
 ```
 
 The Gradle wrapper (`./gradlew`, or `gradlew.bat` on Windows) downloads the right Gradle by itself.
+Needs JDK 17 or newer and the Android SDK with platform 37.1 (Android 17), which current Compose requires;
+the app itself still runs on Android 8 and newer.
 
 ## Signing
 

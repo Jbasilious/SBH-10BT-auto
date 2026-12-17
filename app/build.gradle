@@ -31,8 +31,8 @@ android {
         applicationId 'app.sphbuttons'
         minSdk 26
         targetSdk 34
-        versionCode 7
-        versionName '0.5'
+        versionCode 8
+        versionName '0.6'
     }
 
     signingConfigs {
@@ -96,6 +96,6 @@ dependencies {
     testImplementation 'androidx.compose.ui:ui-test-junit4'
 
     testImplementation 'junit:junit:4.13.2'
-    // 4.18 can't run Android 14 (its Android 14 build lacks a class it expects); use -ProbolectricVersion=4.14.1 -Psdks=34 for that one
+    // 4.18 can't run Android 14 (its Android 14 build lacks a class it expects); use -ProbolectricVersion=4.17 -Psdks=34 for that one
     testImplementation "org.robolectric:robolectric:${project.findProperty('robolectricVersion') ?: '4.18.1'}"
 }

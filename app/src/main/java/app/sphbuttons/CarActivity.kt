@@ -361,8 +361,8 @@ class CarActivity : ComponentActivity() {
 
     private fun key(code: Int, meta: Int) {
         val t = android.os.SystemClock.uptimeMillis()
-        dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, meta))
-        dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0, meta))
+        window.superDispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, meta))
+        window.superDispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0, meta))
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
