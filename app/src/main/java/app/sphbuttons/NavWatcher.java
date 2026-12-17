@@ -28,15 +28,28 @@ public final class NavWatcher {
     static boolean isNavigation(Context c, StatusBarNotification sbn) {
         String pkg = sbn.getPackageName();
         Notification n = sbn.getNotification();
-        if (Build.VERSION.SDK_INT >= 30 && Notification.CATEGORY_NAVIGATION.equals(n.category)) return true;
-        if (!sbn.isOngoing()) return false;
-        return pkg.equals(Actions.prefs(c).getString("nav_package", Actions.MAPS))
+        if (n == null) return false;
+        if (Notification.CATEGORY_NAVIGATION.equals(n.category)) return true;
+        boolean navApp = pkg.equals(Actions.prefs(c).getString("nav_package", Actions.MAPS))
                 || pkg.equals(Actions.MAPS) || pkg.equals(Actions.WAZE);
+        if (!navApp) return false;
+        // Navigation runs as a foreground service. Since Android 14 people can swipe those away, and
+        // some apps no longer mark them ongoing, so the foreground-service flag counts too.
+        return sbn.isOngoing() || (n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
     }
 
-    public static void onPosted(Context c, StatusBarNotification sbn) {
-        if (!isNavigation(c, sbn)) return;
+    /** Clears the card if the navigation notification it showed is no longer there. */
+    static void clearIfGone(StatusBarNotification[] all) {
+        if (key.isEmpty()) return;
+        for (StatusBarNotification sbn : all) if (sbn.getKey().equals(key)) return;
+        clear();
+    }
+
+    /** Returns true if this was a navigation notification. */
+    public static boolean onPosted(Context c, StatusBarNotification sbn) {
+        if (!isNavigation(c, sbn)) return false;
         Notification n = sbn.getNotification();
+        describe(sbn);
         String t = cs(n.extras.getCharSequence(Notification.EXTRA_TITLE));
         String x = cs(n.extras.getCharSequence(Notification.EXTRA_TEXT));
         if (x.isEmpty()) x = cs(n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
@@ -52,7 +65,7 @@ public final class NavWatcher {
             readLayout(c, n, texts, arrow);
             if (texts.isEmpty()) {
                 logOnce(sbn.getPackageName(), "Navigation notification from " + sbn.getPackageName() + " has no readable text");
-                return;
+                return true;
             }
             t = texts.get(0);
             x = texts.size() > 1 ? texts.get(1) : "";
@@ -67,6 +80,33 @@ public final class NavWatcher {
         key = sbn.getKey();
         if (newStreet) AppLog.add("Navigation (" + app + "): " + t + (x.isEmpty() ? "" : " | " + x));
         AppLog.notifyWatchers();
+        return true;
+    }
+
+    private static final java.util.Set<String> described = new java.util.HashSet<>();
+
+    /**
+     * Writes what a navigation app's notification contains to the log, once per kind of notification,
+     * so it's clear what the app shares (some share only "Navigating", not the next turn).
+     */
+    static void describe(StatusBarNotification sbn) {
+        Notification n = sbn.getNotification();
+        StringBuilder keys = new StringBuilder();
+        for (String k : new java.util.TreeSet<>(n.extras.keySet())) {
+            Object v = n.extras.get(k);
+            if (v instanceof CharSequence && v.toString().trim().length() > 0) {
+                String t = v.toString().trim().replace('\n', ' ');
+                keys.append(' ').append(k.replace("android.", "")).append("=\"").append(t.length() > 60 ? t.substring(0, 60) + "\u2026" : t).append('"');
+            }
+        }
+        @SuppressWarnings("deprecation")
+        boolean custom = n.contentView != null || n.bigContentView != null;
+        String sig = sbn.getPackageName() + "|" + n.category + "|" + custom + "|" + n.extras.keySet();
+        synchronized (described) {
+            if (!described.add(sig)) return;
+        }
+        AppLog.add("Navigation notification from " + sbn.getPackageName() + " (category " + n.category
+                + (custom ? ", own layout" : "") + (n.getLargeIcon() != null ? ", picture" : "") + "):" + keys);
     }
 
     private static String lastLogged = "";
@@ -114,6 +154,13 @@ public final class NavWatcher {
     public static void onRemoved(StatusBarNotification sbn) {
         if (!sbn.getKey().equals(key)) return;
         clear();
+    }
+
+    /** For tests: forget which notifications were already described in the log. */
+    static void forgetDescribed() {
+        synchronized (described) {
+            described.clear();
+        }
     }
 
     public static void clear() {

@@ -183,6 +183,7 @@ class CarActivity : ComponentActivity() {
         current = WeakReference(this)
         if (!CarMode.active) CarMode.start(this, false, "car screen opened")
         CarBar.update(this)
+        PhoneListener.rescan()
     }
 
     override fun onStop() {
@@ -568,13 +569,18 @@ private val DESTS = listOf(
     Dest(CarActivity.HOME, R.drawable.ic_home, "Home"),
     Dest("nav", R.drawable.ic_navigation, "Navigate"),
     Dest(CarActivity.MEDIA, R.drawable.ic_music_note, "Music"),
+    Dest("split", R.drawable.ic_splitscreen, "Map + music"),
     Dest(CarActivity.PHONE, R.drawable.ic_phone, "Phone"),
     Dest(CarActivity.MESSAGES, R.drawable.ic_chat, "Messages"),
     Dest(CarActivity.APPS, R.drawable.ic_apps, "Apps"),
 )
 
 private fun go(a: CarActivity, id: String) {
-    if (id == "nav") Actions.perform(a, "open_nav_app") else a.show(id)
+    when (id) {
+        "nav" -> AppLog.lastAction = Actions.perform(a, "open_nav_app")
+        "split" -> AppLog.lastAction = Actions.perform(a, "split_nav_music")
+        else -> a.show(id)
+    }
 }
 
 @Composable
@@ -712,8 +718,6 @@ private fun NavCard(a: CarActivity) {
                     if (NavWatcher.subText.isNotEmpty()) Text(NavWatcher.subText, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            SplitButton(a)
         } else {
             Text("Where to?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(12.dp))
@@ -726,17 +730,7 @@ private fun NavCard(a: CarActivity) {
                 val navPkg = Actions.prefs(c).getString("nav_package", Actions.MAPS)!!
                 BigButton(R.drawable.ic_navigation, appLabel(c, navPkg), primary = false, modifier = Modifier.weight(1f)) { Actions.perform(a, "open_nav_app") }
             }
-            Spacer(Modifier.height(10.dp))
-            SplitButton(a)
         }
-    }
-}
-
-/** Opens the navigation app with the music app beside it in split screen. */
-@Composable
-private fun SplitButton(a: CarActivity) {
-    BigButton(R.drawable.ic_splitscreen, "Map + music", primary = false, modifier = Modifier.fillMaxWidth()) {
-        AppLog.lastAction = Actions.perform(a, "split_nav_music")
     }
 }
 

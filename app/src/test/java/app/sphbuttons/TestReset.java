@@ -13,6 +13,7 @@ final class TestReset {
         Hub.session = null;
         Conversations.clear();
         NavWatcher.clear();
+        NavWatcher.forgetDescribed();
         AutoReply.reset();
         app.sphbuttons.ui.Knob.focusedLabel = null;
         AppLog.clearWatchers();

@@ -131,6 +131,40 @@ public class CarFlowTest {
     }
 
     @Test
+    public void foregroundNavigationNotNotMarkedOngoingIsRead() {
+        // Waze-style: no navigation category, not marked ongoing, but a foreground service.
+        Notification n = new Notification.Builder(app, "c")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setContentTitle("Waze")
+                .setContentText("Drive to Work, arrive 8:42")
+                .build();
+        n.flags |= Notification.FLAG_FOREGROUND_SERVICE;
+        StatusBarNotification sbn = new StatusBarNotification("com.waze", "com.waze", 7, null,
+                Process.myUid(), 0, 0, n, Process.myUserHandle(), System.currentTimeMillis());
+        assertTrue(NavWatcher.onPosted(app, sbn));
+        assertEquals("Waze", NavWatcher.title);
+        assertEquals("Drive to Work, arrive 8:42", NavWatcher.text);
+        String log = AppLog.recent(50);
+        assertTrue(log, log.contains("Navigation notification from com.waze (category null): text=\"Drive to Work, arrive 8:42\" title=\"Waze\""));
+
+        // the same kind of notification again is not described again
+        NavWatcher.onPosted(app, sbn);
+        assertEquals(log.split("Navigation notification from").length, AppLog.recent(50).split("Navigation notification from").length);
+
+        // a non-navigation notification from Waze (not ongoing, no service) is ignored
+        Notification tip = new Notification.Builder(app, "c").setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setContentTitle("Leave by 8:10").setContentText("Traffic is heavier than usual").build();
+        StatusBarNotification tipSbn = new StatusBarNotification("com.waze", "com.waze", 8, null,
+                Process.myUid(), 0, 0, tip, Process.myUserHandle(), System.currentTimeMillis());
+        assertFalse(NavWatcher.onPosted(app, tipSbn));
+        assertEquals("Waze", NavWatcher.title);
+
+        // navigation that ended while the app wasn't watching is cleared on the next look
+        NavWatcher.clearIfGone(new StatusBarNotification[]{tipSbn});
+        assertFalse(NavWatcher.active());
+    }
+
+    @Test
     public void appsOpenFullScreenFromTheCarScreen() {
         ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class).setup().visible();
         shadowOf(Looper.getMainLooper()).idle();
