@@ -688,7 +688,7 @@ fun NavigationCheckGroup() {
     val waze = navPkg == Actions.WAZE
     SettingsGroup("Navigation check", "The car screen reads the next turn from the navigation app's notification. " +
         "Start navigating, then tap Check now to see what ${appLabel(c, navPkg)} shares." +
-        if (waze) " Waze may not share turn directions with other apps; Google Maps does." else "") {
+        if (waze) " Waze doesn't share turn directions with other apps, so with Waze the car screen shows no navigation card; Google Maps does share them." else "") {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(if (PhoneListener.connected()) "Notification listener: connected" else "Notification listener: NOT connected (check Notification access above)",
                 style = MaterialTheme.typography.bodyMedium)

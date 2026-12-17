@@ -194,25 +194,15 @@ public final class Actions {
         return start(c, i, "messages");
     }
 
-    /** How long the navigation app gets to come to the front before the music app opens beside it. */
-    static final long SPLIT_DELAY_MS = 900;
-
     /**
-     * The navigation app, then the music app beside it in split screen. Android decides: if it won't
-     * split them, the music app opens full screen. Only the user can move the divider.
+     * The navigation app and the music app side by side. Android only starts split screen for the app
+     * on screen, so the car screen does it (opening it first if needed): see CarActivity.startSplit.
      */
     private static String splitNavMusic(Context c, SharedPreferences p) {
-        String nav = p.getString("nav_package", MAPS);
-        String music = p.getString("music_package", "com.spotify.music");
-        String first = launch(c, nav);
-        if (!first.startsWith("opened")) return first;
-        Intent second = c.getPackageManager().getLaunchIntentForPackage(music);
-        if (second == null) return first + "; " + music + " is not installed";
-        second.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
-        final Context app = c.getApplicationContext();
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                () -> AppLog.add("Split screen: " + start(app, second, "opened " + music + " beside " + nav)), SPLIT_DELAY_MS);
-        return "opening " + nav + " and " + music + " side by side";
+        CarActivity a = CarActivity.visibleInstance();
+        if (a != null) return a.startSplit();
+        CarActivity.openForSplit(c);
+        return "opening the car screen to start split screen";
     }
 
     static String launch(Context c, String pkg) {

@@ -43,6 +43,12 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
   screen inside its own (Android Auto can because it's part of the system). Opening apps beside the car
   screen in split screen was tried (0.7) and dropped: the divider looks poor and no app can set the
   ratio. Apps open full screen; the stereo's buttons get around, and the car bar over apps is optional.
+- **No navigation card with Waze.** Waze doesn't put its directions in its notification (checked on the
+  user's phone) and its partner SDK is closed, so with Waze the car screen shows navigation only as a
+  sidebar button. Google Maps shares the next turn, so its card stays.
+- **Map + music starts from the car screen.** Android starts split screen only for the app on screen:
+  the car screen opens the map beside itself, then the music app in its own half once Android reports
+  the split. If no split comes, the music app is not opened over the map.
 - **Spotify only by default.** Following "whichever app has a media session" picked up Microsoft Teams;
   the car screen follows the chosen music app, with "any music app" as an option.
 - **Knob support stays hidden** unless the stereo ever sends a knob event: it is part of Pioneer's shared

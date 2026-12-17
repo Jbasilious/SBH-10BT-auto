@@ -141,6 +141,16 @@ class CarScreenTest {
     }
 
     @Test
+    fun noNavigationCardWithWaze() {
+        rule.onNodeWithText("Where to?").assertExists()
+        Actions.prefs(app).edit().putString("nav_package", Actions.WAZE).apply()
+        AppState.bump()
+        rule.waitForIdle()
+        rule.onNodeWithText("Where to?").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Navigate").assertExists() // still on the sidebar
+    }
+
+    @Test
     fun cancelSendsNothing() {
         val sam = Conversations.find(TestData.WHATSAPP + "|Sam")!!
         rule.runOnUiThread { rule.activity.confirmReply(sam, "Not sending this") }

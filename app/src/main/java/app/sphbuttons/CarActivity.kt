@@ -165,6 +165,11 @@ class CarActivity : ComponentActivity() {
     private fun handle(i: Intent?) {
         if (i == null) return
         i.getStringExtra(EXTRA_PANEL)?.let { show(it) }
+        if (i.getBooleanExtra(EXTRA_SPLIT, false)) {
+            i.removeExtra(EXTRA_SPLIT)
+            // from a stereo button: wait until the car screen is on screen, then split
+            window.decorView.postDelayed({ if (!isFinishing) AppLog.lastAction = startSplit() }, 700)
+        }
         i.getStringExtra(EXTRA_REPLY)?.let { key ->
             i.removeExtra(EXTRA_REPLY)
             Conversations.find(key)?.let { c -> window.decorView.post { startReply(c) } }
@@ -201,6 +206,62 @@ class CarActivity : ComponentActivity() {
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         refreshWindowMode()
+        if (isInMultiWindowMode && splitMusic != null) {
+            window.decorView.removeCallbacks(splitGaveUp)
+            window.decorView.postDelayed({ musicInMyHalf() }, 300)
+        }
+    }
+
+    // ------------------------------------------------------------------ Map + music
+
+    private var splitMusic: String? = null
+
+    private val splitGaveUp = Runnable {
+        if (splitMusic == null) return@Runnable
+        splitMusic = null
+        AppLog.add("Split screen: Android didn't start it (the navigation app may not allow it)")
+        Toast.makeText(applicationContext, "Android didn't open split screen", Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * Map + music. Android starts split screen only for the app on screen, so: the car screen opens
+     * the navigation app beside itself, and once Android reports the split, it opens the music app
+     * in its own half. If no split comes, the music app is not opened over the map.
+     */
+    fun startSplit(): String {
+        val p = Actions.prefs(this)
+        val nav = p.getString("nav_package", Actions.MAPS) ?: Actions.MAPS
+        val music = MediaBridge.chosenApp(this)
+        val navIntent = packageManager.getLaunchIntentForPackage(nav) ?: return "$nav is not installed"
+        if (packageManager.getLaunchIntentForPackage(music) == null) return "$music is not installed"
+        splitMusic = music
+        try {
+            startActivity(navIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+        } catch (e: RuntimeException) {
+            splitMusic = null
+            return "couldn't open $nav: ${e.message}"
+        }
+        if (isInMultiWindowMode) {
+            // already in split screen: the map took the other half; the music app takes this one
+            window.decorView.postDelayed({ musicInMyHalf() }, 300)
+        } else {
+            window.decorView.removeCallbacks(splitGaveUp)
+            window.decorView.postDelayed(splitGaveUp, SPLIT_WAIT_MS)
+        }
+        AppLog.add("Split screen: opening $nav beside the car screen, then $music")
+        return "opening $nav and $music side by side"
+    }
+
+    private fun musicInMyHalf() {
+        val music = splitMusic ?: return
+        splitMusic = null
+        val i = packageManager.getLaunchIntentForPackage(music) ?: return
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            AppLog.add("Split screen: opened $music")
+        } catch (e: RuntimeException) {
+            AppLog.add("Split screen: couldn't open $music: ${e.message}")
+        }
     }
 
     /** In split screen only the button bar is shown: a rail beside the app, or a bar above or below it. */
@@ -410,6 +471,9 @@ class CarActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PANEL = "panel"
         const val EXTRA_REPLY = "reply_key"
+        const val EXTRA_SPLIT = "split"
+        /** How long to wait for Android to start split screen before giving up. */
+        const val SPLIT_WAIT_MS = 2500L
         const val HOME = "home"
         const val MEDIA = "media"
         const val PHONE = "phone"
@@ -432,6 +496,22 @@ class CarActivity : ComponentActivity() {
                 AppLog.add("Car screen could not open: ${e.message}")
             }
         }
+
+        /** Opens the car screen, which then puts the map and music side by side. */
+        @JvmStatic
+        fun openForSplit(c: Context) {
+            try {
+                c.startActivity(Intent(c, CarActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    .putExtra(EXTRA_SPLIT, true))
+            } catch (e: RuntimeException) {
+                AppLog.add("Car screen could not open: ${e.message}")
+            }
+        }
+
+        /** Whether the navigation app puts its directions in its notification (Waze doesn't). */
+        @JvmStatic
+        fun navShared(c: Context): Boolean = Actions.prefs(c).getString("nav_package", Actions.MAPS) != Actions.WAZE
 
         @JvmStatic
         fun openReply(c: Context, conversationKey: String) {
@@ -689,13 +769,15 @@ private fun Scrolling(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun HomePanel(a: CarActivity, landscape: Boolean) {
     observeApp()
+    // Waze doesn't share its directions with other apps: then navigation is only the sidebar button.
+    val nav = CarActivity.navShared(LocalContext.current)
     if (landscape) {
         Row(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) { Scrolling { NavCard(a); MessagesCard(a, 2) } }
+            Box(Modifier.weight(1f)) { Scrolling { if (nav) { NavCard(a); MessagesCard(a, 2) } else MessagesCard(a, 4) } }
             Box(Modifier.weight(1f)) { Scrolling { MediaCard(a, landscape) } }
         }
     } else {
-        Scrolling { NavCard(a); MediaCard(a, landscape); MessagesCard(a, 3) }
+        Scrolling { if (nav) NavCard(a); MediaCard(a, landscape); MessagesCard(a, if (nav) 3 else 4) }
     }
 }
 
@@ -720,10 +802,7 @@ private fun NavCard(a: CarActivity) {
             }
         } else {
             Text("Where to?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
-            if (Actions.prefs(c).getString("nav_package", Actions.MAPS) == Actions.WAZE) {
-                Text("Waze may not share its turn directions with other apps. Map + music shows Waze beside your music.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            }
+
             Spacer(Modifier.height(12.dp))
             BigButton(R.drawable.ic_mic, "Say a place", primary = true, modifier = Modifier.fillMaxWidth()) { a.startDestinationSearch() }
             Spacer(Modifier.height(10.dp))
@@ -1155,8 +1234,13 @@ fun DockedScreen(a: CarActivity, dock: Dock) {
             if (dock == Dock.STRIP) {
                 Column(Modifier.fillMaxSize().background(bg).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        NavMini(a, Modifier.weight(1f))
-                        if (unread != null) MessageMini(a, unread, Modifier.weight(1f), compact = true) else MiniPlayer(a, Modifier.weight(1f), next = false)
+                        if (CarActivity.navShared(a)) {
+                            NavMini(a, Modifier.weight(1f))
+                            if (unread != null) MessageMini(a, unread, Modifier.weight(1f), compact = true) else MiniPlayer(a, Modifier.weight(1f), next = false)
+                        } else {
+                            MiniPlayer(a, Modifier.weight(1f), next = false)
+                            if (unread != null) MessageMini(a, unread, Modifier.weight(1f), compact = true)
+                        }
                     }
                     DockButtons(a)
                 }
@@ -1166,7 +1250,7 @@ fun DockedScreen(a: CarActivity, dock: Dock) {
                         Box(Modifier.weight(1f).padding(start = 8.dp)) { DockClock() }
                         MicButton(a, 56.dp)
                     }
-                    NavMini(a, Modifier.fillMaxWidth())
+                    if (CarActivity.navShared(a)) NavMini(a, Modifier.fillMaxWidth())
                     MiniPlayer(a, Modifier.fillMaxWidth(), next = true)
                     if (unread != null) MessageMini(a, unread, Modifier.fillMaxWidth())
                     DockButtons(a, mic = false)

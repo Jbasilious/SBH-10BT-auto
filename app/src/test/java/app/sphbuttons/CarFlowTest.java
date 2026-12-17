@@ -180,18 +180,48 @@ public class CarFlowTest {
     }
 
     @Test
-    public void mapAndMusicOpenSideBySide() {
+    public void mapAndMusicSplitStartsFromTheCarScreen() {
+        ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class).setup().visible();
+        CarActivity a = c.get();
+        shadowOf(Looper.getMainLooper()).idle();
         while (shadowOf(app).getNextStartedActivity() != null) { }
         String r = Actions.perform(app, "split_nav_music");
         assertTrue(r, r.contains(TestData.MAPS) && r.contains(TestData.SPOTIFY));
         Intent nav = shadowOf(app).getNextStartedActivity();
         assertEquals(TestData.MAPS, nav.getComponent().getPackageName());
-        assertFalse((nav.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Actions.SPLIT_DELAY_MS + 100));
+        assertTrue("the map opens beside the car screen", (nav.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+        assertNull("music waits for the split", shadowOf(app).getNextStartedActivity());
+
+        // Android reports split screen: the music app opens in the car screen's half
+        shadowOf(a).setInMultiWindowMode(true);
+        a.onMultiWindowModeChanged(true, a.getResources().getConfiguration());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
         Intent music = shadowOf(app).getNextStartedActivity();
         assertEquals(TestData.SPOTIFY, music.getComponent().getPackageName());
-        assertTrue("beside the map", (music.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+        assertFalse((music.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
         assertEquals("Map + music side by side", Actions.label("split_nav_music"));
+        c.pause().stop().destroy();
+    }
+
+    @Test
+    public void musicIsNotOpenedOverTheMapIfAndroidDoesNotSplit() {
+        ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class).setup().visible();
+        shadowOf(Looper.getMainLooper()).idle();
+        while (shadowOf(app).getNextStartedActivity() != null) { }
+        Actions.perform(app, "split_nav_music");
+        assertEquals(TestData.MAPS, shadowOf(app).getNextStartedActivity().getComponent().getPackageName());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CarActivity.SPLIT_WAIT_MS + 500));
+        assertNull("no music app over the map", shadowOf(app).getNextStartedActivity());
+        assertTrue(AppLog.recent(20).contains("Android didn't start it"));
+        c.pause().stop().destroy();
+    }
+
+    @Test
+    public void mapAndMusicFromAStereoButtonOpensTheCarScreenFirst() {
+        Actions.perform(app, "split_nav_music");
+        Intent i = shadowOf(app).getNextStartedActivity();
+        assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
+        assertTrue(i.getBooleanExtra(CarActivity.EXTRA_SPLIT, false));
     }
 
     @Test
