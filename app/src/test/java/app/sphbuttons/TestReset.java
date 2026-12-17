@@ -14,6 +14,7 @@ final class TestReset {
         Conversations.clear();
         NavWatcher.clear();
         AutoReply.reset();
+        app.sphbuttons.ui.Knob.focusedLabel = null;
         AppLog.clearWatchers();
     }
 }

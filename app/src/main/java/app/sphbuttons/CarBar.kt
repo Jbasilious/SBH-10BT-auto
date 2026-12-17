@@ -1,0 +1,175 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
+package app.sphbuttons
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalFloatingToolbar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import app.sphbuttons.ui.CarTheme
+import app.sphbuttons.ui.observeApp
+
+/**
+ * A Material 3 Expressive floating toolbar that stays on the edge of the screen over other apps
+ * (Maps, Spotify...) while car mode is on: car screen, navigation, play/pause, phone, messages, and
+ * the assistant as its floating action button. Uses the "display over other apps" permission.
+ */
+object CarBar {
+    private var view: ComposeView? = null
+    private var owner: OverlayOwner? = null
+    private var app: Context? = null
+
+    @JvmStatic
+    fun wanted(c: Context): Boolean = CarMode.active && !CarActivity.visible &&
+        Actions.prefs(c).getBoolean("car_bar", true) && Settings.canDrawOverlays(c)
+
+    @JvmStatic
+    fun showing(): Boolean = view != null
+
+    /** The bar's view while shown (for tests). */
+    @JvmStatic
+    fun view(): View? = view
+
+    /** For tests: drop the bar without touching the window manager. */
+    @JvmStatic
+    fun reset() {
+        owner?.destroy()
+        owner = null
+        view = null
+    }
+
+    /** Shows or hides the bar to match car mode; call on the main thread. */
+    @JvmStatic
+    fun update(c: Context?) {
+        if (c == null) return
+        val ctx = c.applicationContext
+        app = ctx
+        val want = wanted(ctx)
+        if (want && view == null) show(ctx) else if (!want && view != null) hide(ctx)
+    }
+
+    private fun show(c: Context) {
+        val o = OverlayOwner().also { it.start() }
+        val v = ComposeView(c).apply {
+            setViewTreeLifecycleOwner(o)
+            setViewTreeSavedStateRegistryOwner(o)
+            setViewTreeViewModelStoreOwner(o)
+            setContent {
+                CarTheme(Actions.prefs(c).getBoolean("wallpaper_colors", true)) { CarBarContent(c) }
+            }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        )
+        val left = Actions.prefs(c).getString("car_bar_side", "right") == "left"
+        lp.gravity = (if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+        try {
+            c.getSystemService(WindowManager::class.java).addView(v, lp)
+            view = v
+            owner = o
+        } catch (e: RuntimeException) {
+            AppLog.add("Car bar could not be shown: ${e.message}")
+            o.destroy()
+        }
+    }
+
+    private fun hide(c: Context) {
+        val v = view
+        view = null
+        try {
+            if (v != null) c.getSystemService(WindowManager::class.java).removeView(v)
+        } catch (ignored: RuntimeException) {
+        }
+        owner?.destroy()
+        owner = null
+    }
+}
+
+/** The bar itself (also rendered on its own in tests). */
+@Composable
+fun CarBarContent(c: Context) {
+    observeApp()
+    val playing = MediaBridge.now().playing
+    val unread = Conversations.unreadCount()
+    VerticalFloatingToolbar(
+        expanded = true,
+        floatingActionButton = {
+            FloatingToolbarDefaults.VibrantFloatingActionButton(onClick = { Voice.assistant(c) }) {
+                Icon(painterResource(R.drawable.ic_mic), contentDescription = "Voice assistant")
+            }
+        },
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+        modifier = Modifier.padding(10.dp),
+    ) {
+        BarButton(R.drawable.ic_home, "Car screen") { CarActivity.open(c, CarActivity.HOME) }
+        BarButton(R.drawable.ic_navigation, "Navigation") { Actions.perform(c, "open_nav_app") }
+        BarButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (playing) "Pause" else "Play") { Actions.perform(c, "play_pause") }
+        BarButton(R.drawable.ic_phone, "Phone") { CarActivity.open(c, CarActivity.PHONE) }
+        IconButton(onClick = { CarActivity.open(c, CarActivity.MESSAGES) }, modifier = Modifier.size(56.dp)) {
+            if (unread > 0) {
+                BadgedBox(badge = { Badge { Text(if (unread > 9) "9+" else unread.toString()) } }) {
+                    Icon(painterResource(R.drawable.ic_chat), contentDescription = "Messages")
+                }
+            } else {
+                Icon(painterResource(R.drawable.ic_chat), contentDescription = "Messages")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarButton(icon: Int, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(56.dp)) {
+        Icon(painterResource(icon), contentDescription = label)
+    }
+}
+
+/** Lifecycle for a Compose view living in an overlay window rather than an activity. */
+private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
+    private val registry = LifecycleRegistry(this)
+    private val saved = SavedStateRegistryController.create(this)
+    override val lifecycle: Lifecycle get() = registry
+    override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
+    override val viewModelStore = ViewModelStore()
+
+    fun start() {
+        saved.performRestore(null)
+        registry.currentState = Lifecycle.State.RESUMED
+    }
+
+    fun destroy() {
+        if (registry.currentState != Lifecycle.State.INITIALIZED) registry.currentState = Lifecycle.State.DESTROYED
+        viewModelStore.clear()
+    }
+}

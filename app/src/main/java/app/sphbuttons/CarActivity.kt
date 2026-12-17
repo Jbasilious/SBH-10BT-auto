@@ -330,16 +330,25 @@ class CarActivity : ComponentActivity() {
     fun rotary(knob: String): String {
         val firstUse = !knobActive
         knobActive = true
+        // Key events reach Compose only while its view has Android's focus. After any touch the phone is
+        // in touch mode, where views can't take focus; requestFocusFromTouch leaves touch mode first
+        // (as a real keyboard would). Focus can also be lost when the focused element disappears.
+        val root = (window.decorView.findViewById<android.view.ViewGroup>(android.R.id.content))?.getChildAt(0)
+        if (root != null && (root.isInTouchMode || !root.hasFocus())) root.requestFocusFromTouch()
+        val before = Knob.focusedLabel
         when (knob) {
-            "KNOB_RIGHT" -> key(KeyEvent.KEYCODE_TAB, 0)
-            "KNOB_LEFT" -> if (firstUse) key(KeyEvent.KEYCODE_TAB, 0) else key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+            "KNOB_RIGHT" -> { Knob.focusedLabel = null; key(KeyEvent.KEYCODE_TAB, 0) }
+            "KNOB_LEFT" -> {
+                Knob.focusedLabel = null
+                if (firstUse) key(KeyEvent.KEYCODE_TAB, 0) else key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+            }
             "KNOB_PUSH" -> {
-                if (firstUse || Knob.focusedLabel == null) {
+                if (firstUse || before == null) {
+                    Knob.focusedLabel = null
                     key(KeyEvent.KEYCODE_TAB, 0)
                 } else {
-                    val what = Knob.focusedLabel
                     key(KeyEvent.KEYCODE_DPAD_CENTER, 0)
-                    return "pressed $what"
+                    return "pressed $before"
                 }
             }
             else -> return "unknown knob action"
