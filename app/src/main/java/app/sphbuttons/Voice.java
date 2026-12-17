@@ -31,12 +31,17 @@ public final class Voice {
         return "stereo".equals(Actions.prefs(c).getString("mic", "phone"));
     }
 
-    public static String assistant(Context c) {
+    /** Sets up the chosen microphone before anything listens (assistant, voice reply, voice search). */
+    public static void prepareMic(Context c) {
         if (useStereoMic(c)) {
             openStereoMic(c);
         } else {
             closeStereoMic(c);
         }
+    }
+
+    public static String assistant(Context c) {
+        prepareMic(c);
         Intent g = new Intent(Intent.ACTION_VOICE_COMMAND);
         g.setPackage(GOOGLE_APP);
         String mic = useStereoMic(c) ? "stereo mic" : "phone mic";

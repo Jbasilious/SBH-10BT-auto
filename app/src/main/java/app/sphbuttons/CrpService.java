@@ -292,6 +292,7 @@ public class CrpService extends Service {
                 @Override
                 public void onSessionStarted(CrpSession started) {
                     Hub.session = started;
+                    CarMode.onStereoConnected(CrpService.this);
                     MediaBridge.refresh();
                     if (!MediaBridge.hasAccess(CrpService.this)) {
                         AppLog.add("Tip: allow notification access so music and messages work with the stereo");
@@ -304,8 +305,10 @@ public class CrpService extends Service {
         } catch (IOException e) {
             AppLog.add("Session ended: " + e.getMessage());
         } finally {
+            boolean wasStarted = Hub.session != null;
             Hub.session = null;
             session = null;
+            if (wasStarted) CarMode.onStereoDisconnected(this);
             try {
                 s.close();
             } catch (IOException ignored) {

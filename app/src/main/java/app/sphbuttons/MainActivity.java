@@ -80,6 +80,16 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         button(row, "Connect to stereo", v -> pickStereoAndNudge());
         root.addView(row);
 
+        heading("Car screen");
+        note("A driving-friendly screen with navigation, music, calls and messages, and a slim bar that stays on top of other apps while you drive.");
+        wideButton("Open the car screen", v -> CarActivity.open(this, "home"));
+        check("car_auto", true, "Open the car screen when the stereo connects");
+        check("car_bar", true, "Show the car bar over other apps (Maps, Spotify...)");
+        note("Car bar position:");
+        choice("car_bar_side", "right", new String[]{"right", "left"}, new String[]{"Right edge", "Left edge"});
+        check("car_over_lock", true, "Show the car screen on top of the lock screen");
+        check("read_back", true, "Read my voice replies back before sending");
+
         heading("Setup");
         note("Each step only needs doing once.");
         bluetoothStep = wideButton("", v -> askPermissions());

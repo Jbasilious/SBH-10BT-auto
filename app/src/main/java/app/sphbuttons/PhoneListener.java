@@ -21,6 +21,12 @@ public class PhoneListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
+        NavWatcher.onPosted(this, sbn);
         Messages.onPosted(this, sbn);
+    }
+
+    @Override
+    public void onNotificationRemoved(StatusBarNotification sbn) {
+        NavWatcher.onRemoved(sbn);
     }
 }

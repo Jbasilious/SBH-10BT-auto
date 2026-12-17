@@ -86,6 +86,16 @@ public final class MediaBridge {
         });
     }
 
+    /** For tests: forget the followed app and session listener. */
+    static void reset() {
+        current = null;
+        attached = false;
+        msm = null;
+        lastInfoKey = "";
+        wasPlaying = false;
+        nowPlaying = "";
+    }
+
     public static void detach() {
         main.post(() -> {
             if (msm != null && attached) msm.removeOnActiveSessionsChangedListener(sessionsChanged);
@@ -244,6 +254,63 @@ public final class MediaBridge {
             default:
                 return false;
         }
+    }
+
+
+    /** What the car screen shows for the music app being followed. */
+    public static final class Snapshot {
+        public String pkg = "", appLabel = "", title = "", artist = "", album = "";
+        public android.graphics.Bitmap art;
+        public boolean playing;
+        public long positionMs, durationMs;
+
+        public boolean empty() {
+            return pkg.isEmpty();
+        }
+    }
+
+    public static Snapshot now() {
+        Snapshot s = new Snapshot();
+        MediaController mc = current;
+        if (mc == null) return s;
+        s.pkg = mc.getPackageName();
+        s.appLabel = app == null ? s.pkg : appLabel(s.pkg);
+        MediaMetadata md = mc.getMetadata();
+        if (md != null) {
+            s.title = str(md.getString(MediaMetadata.METADATA_KEY_TITLE));
+            if (s.title.isEmpty()) s.title = str(md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE));
+            s.artist = str(md.getString(MediaMetadata.METADATA_KEY_ARTIST));
+            if (s.artist.isEmpty()) s.artist = str(md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE));
+            s.album = str(md.getString(MediaMetadata.METADATA_KEY_ALBUM));
+            s.art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (s.art == null) s.art = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            if (s.art == null) s.art = md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            s.durationMs = Math.max(0, md.getLong(MediaMetadata.METADATA_KEY_DURATION));
+        }
+        PlaybackState ps = mc.getPlaybackState();
+        if (ps != null) {
+            s.playing = ps.getState() == PlaybackState.STATE_PLAYING || ps.getState() == PlaybackState.STATE_BUFFERING;
+            long pos = ps.getPosition();
+            if (ps.getState() == PlaybackState.STATE_PLAYING && ps.getLastPositionUpdateTime() > 0) {
+                pos += (long) ((android.os.SystemClock.elapsedRealtime() - ps.getLastPositionUpdateTime()) * ps.getPlaybackSpeed());
+            }
+            s.positionMs = Math.max(0, s.durationMs > 0 ? Math.min(pos, s.durationMs) : pos);
+        }
+        return s;
+    }
+
+    /** Installed apps that can play media (they offer a media browser service), plus the chosen music app. */
+    public static java.util.List<String> mediaApps(Context c) {
+        java.util.LinkedHashSet<String> pkgs = new java.util.LinkedHashSet<>();
+        String chosen = Actions.prefs(c).getString("music_package", "com.spotify.music");
+        if (c.getPackageManager().getLaunchIntentForPackage(chosen) != null) pkgs.add(chosen);
+        for (android.content.pm.ResolveInfo ri : c.getPackageManager().queryIntentServices(
+                new android.content.Intent("android.media.browse.MediaBrowserService"), 0)) {
+            String pkg = ri.serviceInfo.packageName;
+            if (pkg.equals(c.getPackageName())) continue;
+            if (c.getPackageManager().getLaunchIntentForPackage(pkg) != null) pkgs.add(pkg);
+        }
+        return new java.util.ArrayList<>(pkgs);
     }
 
     public static String followedApp() {

@@ -15,14 +15,16 @@ public final class Actions {
     private Actions() {}
 
     public static final String[] IDS = {
-            "none", "open_nav_app", "navigate_home", "open_music_app", "open_messages",
-            "read_latest_message", "open_dialer", "call_favorite", "voice_assistant", "play_pause", "play", "pause",
-            "next", "previous", "fast_forward", "rewind", "go_home", "open_custom_app",
+            "none", "car_home", "car_media", "car_phone", "car_messages",
+            "open_nav_app", "navigate_home", "open_music_app", "open_messages",
+            "read_latest_message", "reply_latest_message", "open_dialer", "call_favorite", "voice_assistant",
+            "play_pause", "play", "pause", "next", "previous", "fast_forward", "rewind", "go_home", "open_custom_app",
     };
     public static final String[] LABELS = {
-            "Do nothing", "Open navigation app", "Navigate to home address", "Open music app", "Open messages",
-            "Read latest message aloud", "Open phone app", "Call favorite number", "Google Assistant", "Play / pause", "Play", "Pause",
-            "Next track", "Previous track", "Fast forward", "Rewind", "Go to home screen", "Open custom app",
+            "Do nothing", "Car screen", "Car screen: music", "Car screen: phone", "Car screen: messages",
+            "Open navigation app", "Navigate to home address", "Open music app", "Open messages",
+            "Read latest message aloud", "Reply to latest message by voice", "Open phone app", "Call favorite number", "Google Assistant",
+            "Play / pause", "Play", "Pause", "Next track", "Previous track", "Fast forward", "Rewind", "Go to home screen", "Open custom app",
     };
 
     static final String MAPS = "com.google.android.apps.maps";
@@ -51,6 +53,9 @@ public final class Actions {
             case "MEDIA_PREVIOUS": return "previous";
             case "MEDIA_FAST_FORWARD": return "fast_forward";
             case "MEDIA_REWIND": return "rewind";
+            case "BACK":
+            case "APP": return "car_home";
+            case "AV": return "car_media";
             default: return "none";
         }
     }
@@ -66,12 +71,34 @@ public final class Actions {
 
     /** Runs the action mapped to this button. Returns a short description for the log. */
     public static String run(Context c, String button) {
-        String id = actionFor(c, button);
+        return perform(c, actionFor(c, button));
+    }
+
+    /** Runs one action by its id. Returns a short description for the log. */
+    public static String perform(Context c, String id) {
         SharedPreferences p = prefs(c);
         try {
             switch (id) {
                 case "none":
                     return "no action set";
+                case "car_home":
+                    CarActivity.open(c, "home");
+                    return "car screen";
+                case "car_media":
+                    CarActivity.open(c, "media");
+                    return "car screen: music";
+                case "car_phone":
+                    CarActivity.open(c, "phone");
+                    return "car screen: phone";
+                case "car_messages":
+                    CarActivity.open(c, "messages");
+                    return "car screen: messages";
+                case "reply_latest_message": {
+                    java.util.List<Conversations.Conversation> list = Conversations.recent();
+                    if (list.isEmpty()) return "no message to reply to";
+                    CarActivity.openReply(c, list.get(0).key);
+                    return "replying to " + list.get(0).from;
+                }
                 case "open_nav_app":
                     return launch(c, p.getString("nav_package", MAPS));
                 case "open_maps": // older setting name
@@ -107,11 +134,7 @@ public final class Actions {
                 case "call_favorite": {
                     String num = p.getString("favorite_number", "");
                     if (num.isEmpty()) return "set a favorite number first";
-                    Uri tel = Uri.parse("tel:" + Uri.encode(num));
-                    if (c.checkSelfPermission(android.Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
-                        return start(c, new Intent(Intent.ACTION_CALL, tel), "calling favorite");
-                    }
-                    return start(c, new Intent(Intent.ACTION_DIAL, tel), "dialing favorite (allow calls to call directly)");
+                    return call(c, num, "favorite");
                 }
                 case "go_home": {
                     Intent i = new Intent(Intent.ACTION_MAIN);
@@ -128,9 +151,24 @@ public final class Actions {
         }
     }
 
+    /** Calls a number directly if allowed, otherwise opens it in the dialer. */
+    public static String call(Context c, String number, String who) {
+        Uri tel = Uri.parse("tel:" + Uri.encode(number));
+        if (c.checkSelfPermission(android.Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+            return start(c, new Intent(Intent.ACTION_CALL, tel), "calling " + who);
+        }
+        return start(c, new Intent(Intent.ACTION_DIAL, tel), "dialing " + who + " (allow calls to call directly)");
+    }
+
     private static String navigateHome(Context c, SharedPreferences p) {
         String addr = p.getString("home_address", "");
         if (addr.isEmpty()) return "set a home address first";
+        return navigateTo(c, addr);
+    }
+
+    /** Starts navigation to a place or address in the chosen navigation app. */
+    public static String navigateTo(Context c, String addr) {
+        SharedPreferences p = prefs(c);
         String nav = p.getString("nav_package", MAPS);
         Intent i;
         if (WAZE.equals(nav)) {
@@ -141,7 +179,7 @@ public final class Actions {
             i = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(addr)));
         }
         i.setPackage(nav);
-        return start(c, i, "navigating home");
+        return start(c, i, "navigating to " + addr);
     }
 
     /** The phone's default texting app (Samsung Messages, Google Messages, ...). */

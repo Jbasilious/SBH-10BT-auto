@@ -1,0 +1,228 @@
+package app.sphbuttons;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.Activity;
+import android.app.Application;
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.app.RemoteInput;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.drawable.Icon;
+import android.os.Bundle;
+import android.os.Looper;
+import android.os.Process;
+import android.service.notification.StatusBarNotification;
+import android.speech.RecognizerIntent;
+import android.view.View;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowSettings;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class CarFlowTest {
+    private Application app;
+
+    @Before
+    public void setUp() throws Exception {
+        app = RuntimeEnvironment.getApplication();
+        AppLog.init(app);
+        MediaBridge.reset();
+        CarBar.reset();
+        CarMode.active = false;
+        CarActivity.visible = false;
+        Conversations.clear();
+        NavWatcher.clear();
+        TestData.apps(app);
+    }
+
+    @After
+    public void tearDown() {
+        CarBar.reset();
+        CarMode.active = false;
+        CarActivity.visible = false;
+    }
+
+    private static View byDescription(Activity a, String desc) {
+        ArrayList<View> out = new ArrayList<>();
+        a.getWindow().getDecorView().findViewsWithText(out, desc, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        for (View v : out) if (v.isShown()) return v;
+        return out.isEmpty() ? null : out.get(0);
+    }
+
+    @Test
+    public void voiceReplyIsSentThroughTheAppsReplyAction() {
+        TestData.messages(app);
+        Conversations.Conversation alex = Conversations.find(TestData.WHATSAPP + "|Alex");
+        assertNotNull(alex);
+        assertTrue(alex.canReply());
+
+        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().get();
+        a.startReply(alex);
+        Intent listen = shadowOf(a).getNextStartedActivityForResult().intent;
+        assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, listen.getAction());
+        assertTrue(listen.getStringExtra(RecognizerIntent.EXTRA_PROMPT).contains("Alex"));
+
+        Intent said = new Intent().putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS,
+                new ArrayList<>(Arrays.asList("Be there in five")));
+        shadowOf(a).receiveResult(listen, Activity.RESULT_OK, said);
+        assertTrue("confirm screen shown", a.confirmShowing());
+
+        // nothing is sent until Send is tapped
+        for (Intent b : shadowOf(app).getBroadcastIntents()) assertFalse(TestData.REPLY_ACTION.equals(b.getAction()));
+
+        View send = byDescription(a, "Send");
+        assertNotNull(send);
+        send.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+
+        Intent sent = null;
+        for (Intent b : shadowOf(app).getBroadcastIntents()) if (TestData.REPLY_ACTION.equals(b.getAction())) sent = b;
+        assertNotNull("reply broadcast sent to the messaging app", sent);
+        assertEquals("Alex", sent.getStringExtra("from"));
+        Bundle results = RemoteInput.getResultsFromIntent(sent);
+        assertNotNull(results);
+        assertEquals("Be there in five", results.getCharSequence("reply_text").toString());
+        assertFalse(alex.unread);
+        assertFalse(a.confirmShowing());
+    }
+
+    @Test
+    public void cancelDoesNotSend() {
+        TestData.messages(app);
+        Conversations.Conversation sam = Conversations.find(TestData.WHATSAPP + "|Sam");
+        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().get();
+        a.confirmReply(sam, "Not sending this");
+        byDescription(a, "Cancel").performClick();
+        for (Intent b : shadowOf(app).getBroadcastIntents()) assertFalse(TestData.REPLY_ACTION.equals(b.getAction()));
+        assertFalse(a.confirmShowing());
+    }
+
+    @Test
+    public void whatsappStyleWatchReplyIsFound() {
+        PendingIntent pi = PendingIntent.getBroadcast(app, 9, new Intent("x"), PendingIntent.FLAG_MUTABLE);
+        Notification.Action watchReply = new Notification.Action.Builder(
+                Icon.createWithResource(app, android.R.drawable.ic_menu_send), "Reply", pi)
+                .addRemoteInput(new RemoteInput.Builder("k").build()).build();
+        Notification n = new Notification.Builder(app, "c")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setContentTitle("Pat").setContentText("Hi")
+                .extend(new Notification.WearableExtender().addAction(watchReply))
+                .build();
+        assertNotNull(Conversations.findReply(n));
+    }
+
+    @Test
+    public void navigationNotificationShowsOnCarScreen() {
+        Bitmap arrow = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+        Notification n = new Notification.Builder(app, "c")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setCategory(Notification.CATEGORY_NAVIGATION)
+                .setOngoing(true)
+                .setContentTitle("200 m")
+                .setContentText("Turn left onto Pine St")
+                .setLargeIcon(arrow)
+                .build();
+        StatusBarNotification sbn = new StatusBarNotification(TestData.MAPS, TestData.MAPS, 5, null,
+                Process.myUid(), 0, 0, n, Process.myUserHandle(), System.currentTimeMillis());
+        NavWatcher.onPosted(app, sbn);
+        assertTrue(NavWatcher.active());
+        assertEquals("200 m", NavWatcher.title);
+        assertEquals("Turn left onto Pine St", NavWatcher.text);
+        assertNotNull(NavWatcher.turnIcon);
+        // the navigation notification is not mistaken for a message
+        assertTrue(Conversations.recent().isEmpty());
+        NavWatcher.onRemoved(sbn);
+        assertFalse(NavWatcher.active());
+    }
+
+    @Test
+    public void railSwitchesPanels() {
+        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().get();
+        assertEquals(CarActivity.HOME, a.panel());
+        byDescription(a, "Music").performClick();
+        assertEquals(CarActivity.MEDIA, a.panel());
+        byDescription(a, "Messages").performClick();
+        assertEquals(CarActivity.MESSAGES, a.panel());
+        a.onBackPressed();
+        assertEquals(CarActivity.HOME, a.panel());
+    }
+
+    @Test
+    public void carBarShowsOverOtherAppsOnly() {
+        ShadowSettings.setCanDrawOverlays(true);
+        CarMode.start(app, false, "test");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("bar shown while another app is in front", CarBar.showing());
+
+        ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class).setup();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse("bar hidden on the car screen", CarBar.showing());
+
+        c.pause().stop();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("bar back when leaving the car screen", CarBar.showing());
+
+        Actions.prefs(app).edit().putBoolean("car_bar", false).apply();
+        CarBar.update(app);
+        assertFalse("bar off in settings", CarBar.showing());
+    }
+
+    @Test
+    public void noBarWithoutOverlayPermission() {
+        ShadowSettings.setCanDrawOverlays(false);
+        CarMode.start(app, false, "test");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(CarBar.showing());
+    }
+
+    @Test
+    public void carModeEndsAMinuteAfterTheStereoLeaves() {
+        CarMode.start(app, false, "test");
+        CarMode.onStereoDisconnected(app);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30));
+        assertTrue(CarMode.active);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31));
+        assertFalse(CarMode.active);
+    }
+
+    @Test
+    public void replyLatestActionOpensReplyOnCarScreen() {
+        TestData.messages(app);
+        String result = Actions.perform(app, "reply_latest_message");
+        assertTrue(result, result.startsWith("replying to"));
+        Intent i = shadowOf(app).getNextStartedActivity();
+        assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
+        assertEquals(Conversations.recent().get(0).key, i.getStringExtra(CarActivity.EXTRA_REPLY));
+    }
+
+    @Test
+    public void backAndAppButtonsOpenCarScreenByDefault() {
+        assertEquals("car_home", Actions.actionFor(app, "BACK"));
+        assertEquals("car_home", Actions.actionFor(app, "APP"));
+        Actions.run(app, "BACK");
+        Intent i = shadowOf(app).getNextStartedActivity();
+        assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
+        assertNull(i.getStringExtra(CarActivity.EXTRA_REPLY));
+    }
+}

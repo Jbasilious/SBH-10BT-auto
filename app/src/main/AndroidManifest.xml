@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Lets the user exempt the app from battery limits, so it keeps listening for the stereo -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Optional: starred contacts on the car screen's phone panel -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Optional: "Call favorite number" calls directly instead of opening the dialer -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
 
@@ -37,6 +39,14 @@
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="smsto" />
         </intent>
+        <!-- Music apps for the car screen's app switcher -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+        <!-- Voice replies and voice destination search -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
         <!-- To warn if Smart Sync is installed, since it answers the same stereo -->
         <package android:name="jp.pioneer.carsync" />
         <package android:name="com.google.android.googlequicksearchbox" />
@@ -57,6 +67,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".CarActivity"
+            android:exported="false"
+            android:label="Car screen"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <service
             android:name=".CrpService"

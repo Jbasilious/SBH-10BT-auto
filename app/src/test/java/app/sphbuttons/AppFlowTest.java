@@ -45,7 +45,7 @@ import app.sphbuttons.crp.Frame;
  * connected through Robolectric's simulated Bluetooth.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 33)
+@Config(sdk = 34)
 public class AppFlowTest {
     private static final String MAPS = "com.google.android.apps.maps";
     private static final String SPOTIFY = "com.spotify.music";
@@ -129,6 +129,15 @@ public class AppFlowTest {
 
     private void drainActivities() {
         while (shadowOf(app).getNextStartedActivity() != null) { }
+    }
+
+    @Test
+    public void stereoConnectOpensCarScreen() throws Exception {
+        CarMode.active = false;
+        connectStereo();
+        assertTrue(CarMode.active);
+        Intent i = nextActivity();
+        assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
     }
 
     @Test

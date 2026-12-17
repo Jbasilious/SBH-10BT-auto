@@ -66,6 +66,7 @@ public final class Messages {
         String[] fromText = extract(n);
         String from = fromText[0], text = fromText[1];
         if (text.isEmpty()) return;
+        Conversations.add(sbn.getPackageName(), appLabel(c, sbn.getPackageName()), from, text, n);
         String key = sbn.getPackageName() + "|" + from + "|" + text;
         long now = System.currentTimeMillis();
         synchronized (seen) {
@@ -104,6 +105,26 @@ public final class Messages {
         String conv = cs(x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE));
         if (!conv.isEmpty() && !conv.equals(from)) from = from.isEmpty() ? conv : from + " in " + conv;
         return new String[]{from, text};
+    }
+
+    /** Reads one conversation's latest message aloud. */
+    public static String read(Context c, Conversations.Conversation conv) {
+        if (conv == null) return "no message to read";
+        conv.unread = false;
+        String speech = (conv.from.isEmpty() ? "Message" : "Message from " + conv.from) + ". " + conv.text;
+        main.post(() -> speak(c.getApplicationContext(), speech));
+        return "reading message from " + conv.from;
+    }
+
+    /** Speaks any short text (used to read back a reply before sending). */
+    public static void say(Context c, String speech) {
+        main.post(() -> speak(c.getApplicationContext(), speech));
+    }
+
+    public static void stopSpeaking() {
+        main.post(() -> {
+            if (tts != null) tts.stop();
+        });
     }
 
     /** Reads the newest message aloud through the car speakers. */
