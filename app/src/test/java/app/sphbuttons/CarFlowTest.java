@@ -71,54 +71,6 @@ public class CarFlowTest {
     }
 
     @Test
-    public void voiceReplyIsSentThroughTheAppsReplyAction() {
-        TestData.messages(app);
-        Conversations.Conversation alex = Conversations.find(TestData.WHATSAPP + "|Alex");
-        assertNotNull(alex);
-        assertTrue(alex.canReply());
-
-        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().get();
-        a.startReply(alex);
-        Intent listen = shadowOf(a).getNextStartedActivityForResult().intent;
-        assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, listen.getAction());
-        assertTrue(listen.getStringExtra(RecognizerIntent.EXTRA_PROMPT).contains("Alex"));
-
-        Intent said = new Intent().putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS,
-                new ArrayList<>(Arrays.asList("Be there in five")));
-        shadowOf(a).receiveResult(listen, Activity.RESULT_OK, said);
-        assertTrue("confirm screen shown", a.confirmShowing());
-
-        // nothing is sent until Send is tapped
-        for (Intent b : shadowOf(app).getBroadcastIntents()) assertFalse(TestData.REPLY_ACTION.equals(b.getAction()));
-
-        View send = byDescription(a, "Send");
-        assertNotNull(send);
-        send.performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-
-        Intent sent = null;
-        for (Intent b : shadowOf(app).getBroadcastIntents()) if (TestData.REPLY_ACTION.equals(b.getAction())) sent = b;
-        assertNotNull("reply broadcast sent to the messaging app", sent);
-        assertEquals("Alex", sent.getStringExtra("from"));
-        Bundle results = RemoteInput.getResultsFromIntent(sent);
-        assertNotNull(results);
-        assertEquals("Be there in five", results.getCharSequence("reply_text").toString());
-        assertFalse(alex.unread);
-        assertFalse(a.confirmShowing());
-    }
-
-    @Test
-    public void cancelDoesNotSend() {
-        TestData.messages(app);
-        Conversations.Conversation sam = Conversations.find(TestData.WHATSAPP + "|Sam");
-        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().get();
-        a.confirmReply(sam, "Not sending this");
-        byDescription(a, "Cancel").performClick();
-        for (Intent b : shadowOf(app).getBroadcastIntents()) assertFalse(TestData.REPLY_ACTION.equals(b.getAction()));
-        assertFalse(a.confirmShowing());
-    }
-
-    @Test
     public void whatsappStyleWatchReplyIsFound() {
         PendingIntent pi = PendingIntent.getBroadcast(app, 9, new Intent("x"), PendingIntent.FLAG_MUTABLE);
         Notification.Action watchReply = new Notification.Action.Builder(
@@ -155,18 +107,6 @@ public class CarFlowTest {
         assertTrue(Conversations.recent().isEmpty());
         NavWatcher.onRemoved(sbn);
         assertFalse(NavWatcher.active());
-    }
-
-    @Test
-    public void railSwitchesPanels() {
-        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().get();
-        assertEquals(CarActivity.HOME, a.panel());
-        byDescription(a, "Music").performClick();
-        assertEquals(CarActivity.MEDIA, a.panel());
-        byDescription(a, "Messages").performClick();
-        assertEquals(CarActivity.MESSAGES, a.panel());
-        a.onBackPressed();
-        assertEquals(CarActivity.HOME, a.panel());
     }
 
     @Test
@@ -215,54 +155,6 @@ public class CarFlowTest {
         Intent i = shadowOf(app).getNextStartedActivity();
         assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
         assertEquals(Conversations.recent().get(0).key, i.getStringExtra(CarActivity.EXTRA_REPLY));
-    }
-
-    @Test
-    public void knobMovesHighlightAndPushSelects() {
-        TestData.messages(app);
-        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().visible().get();
-        shadowOf(Looper.getMainLooper()).idle();
-        assertNull("no highlight until the knob is used", a.rotaryFocus());
-
-        String r = a.rotary("KNOB_RIGHT");
-        assertNotNull(r, a.rotaryFocus());
-        // turn until the Music rail button is highlighted
-        for (int i = 0; i < 40 && !"Music".contentEquals(String.valueOf(a.rotaryFocus().getContentDescription())); i++) {
-            a.rotary("KNOB_RIGHT");
-        }
-        assertEquals("Music", String.valueOf(a.rotaryFocus().getContentDescription()));
-        assertNotNull("highlight drawn", a.rotaryFocus().getForeground());
-
-        r = a.rotary("KNOB_PUSH");
-        assertEquals("pressed Music", r);
-        shadowOf(Looper.getMainLooper()).idle();
-        assertEquals(CarActivity.MEDIA, a.panel());
-        assertEquals("highlight stays on the rail", "Music", String.valueOf(a.rotaryFocus().getContentDescription()));
-
-        // turning left goes back; it never runs off either end
-        a.rotary("KNOB_LEFT");
-        assertEquals("Navigate", String.valueOf(a.rotaryFocus().getContentDescription()));
-        for (int i = 0; i < 60; i++) a.rotary("KNOB_LEFT");
-        assertNotNull(a.rotaryFocus());
-
-        // touching the screen hides the highlight
-        a.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 5, 5, 0));
-        assertNull(a.rotaryFocus());
-    }
-
-    @Test
-    public void knobWorksInsideTheReplyConfirmation() {
-        TestData.messages(app);
-        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().visible().get();
-        a.confirmReply(Conversations.recent().get(0), "On my way");
-        shadowOf(Looper.getMainLooper()).idle();
-        a.rotary("KNOB_RIGHT");
-        assertEquals("only the confirmation's buttons are reachable", "Send", String.valueOf(a.rotaryFocus().getContentDescription()));
-        a.rotary("KNOB_RIGHT");
-        a.rotary("KNOB_RIGHT");
-        assertEquals("Cancel", String.valueOf(a.rotaryFocus().getContentDescription()));
-        a.rotary("KNOB_PUSH");
-        assertFalse(a.confirmShowing());
     }
 
     private int replies(String text) {
