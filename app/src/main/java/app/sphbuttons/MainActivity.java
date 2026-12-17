@@ -155,6 +155,16 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         log.setTextIsSelectable(true);
 
         askPermissions();
+        String crash = App.takeLastCrash(this);
+        if (crash != null) {
+            String first = crash.split("\n").length > 1 ? crash.split("\n")[1] : crash;
+            new AlertDialog.Builder(this)
+                    .setTitle("SPH Buttons stopped unexpectedly last time")
+                    .setMessage("The details are in the log:\n\n" + first + "\n\nSave the log and send it so it can be fixed.")
+                    .setPositiveButton("Save log", (d, w) -> saveLog())
+                    .setNegativeButton("Later", null)
+                    .show();
+        }
     }
 
     @Override

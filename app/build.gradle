@@ -2,6 +2,25 @@ plugins {
     id 'com.android.application'
 }
 
+// Release signing. The key is never in the repository. It is read from, in order:
+//  1. a keystore.properties file named by -PkeystoreProperties=... or the SPH_KEYSTORE_PROPERTIES variable,
+//  2. ../sph-buttons-signing/keystore.properties (a folder next to this project),
+//  3. SPH_KEYSTORE_FILE / SPH_KEYSTORE_PASSWORD / SPH_KEY_ALIAS / SPH_KEY_PASSWORD (used by GitHub Actions).
+// Without a key, release builds are unsigned and debug builds use the usual debug key.
+def signing = [:]
+def propsPath = project.findProperty('keystoreProperties') ?: System.getenv('SPH_KEYSTORE_PROPERTIES')
+def propsFile = propsPath ? file(propsPath) : rootProject.file('../sph-buttons-signing/keystore.properties')
+if (propsFile.exists()) {
+    def p = new Properties()
+    propsFile.withInputStream { p.load(it) }
+    def store = new File(p.getProperty('storeFile'))
+    if (!store.isAbsolute()) store = new File(propsFile.parentFile, p.getProperty('storeFile'))
+    signing = [file: store, storePassword: p.getProperty('storePassword'), alias: p.getProperty('keyAlias'), keyPassword: p.getProperty('keyPassword')]
+} else if (System.getenv('SPH_KEYSTORE_FILE')) {
+    signing = [file: file(System.getenv('SPH_KEYSTORE_FILE')), storePassword: System.getenv('SPH_KEYSTORE_PASSWORD'),
+               alias: System.getenv('SPH_KEY_ALIAS'), keyPassword: System.getenv('SPH_KEY_PASSWORD')]
+}
+
 android {
     namespace 'app.sphbuttons'
     compileSdk 34
@@ -10,13 +29,25 @@ android {
         applicationId 'app.sphbuttons'
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName '0.4.1'
+        versionCode 7
+        versionName '0.5'
+    }
+
+    signingConfigs {
+        release {
+            if (signing.file) {
+                storeFile signing.file
+                storePassword signing.storePassword
+                keyAlias signing.alias
+                keyPassword signing.keyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            if (signing.file) signingConfig signingConfigs.release
         }
     }
 

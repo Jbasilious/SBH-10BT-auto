@@ -53,6 +53,7 @@
     </queries>
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:icon="@android:drawable/stat_sys_data_bluetooth"
         android:label="SPH Buttons"

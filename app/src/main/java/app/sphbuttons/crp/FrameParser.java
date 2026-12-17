@@ -12,6 +12,9 @@ public final class FrameParser {
 
     private enum Phase { WAIT_DLE, WAIT_STX, BODY }
 
+    /** Longer than any real packet (Smart Sync reads into 1 KB); a frame that never ends is dropped here. */
+    static final int MAX_BODY = 4096;
+
     private final Callback callback;
     private Phase phase = Phase.WAIT_DLE;
     private boolean escaped;
@@ -37,6 +40,11 @@ public final class FrameParser {
                 }
                 return;
             case WAIT_STX:
+                if (b == Frame.DLE) {
+                    raw.reset(); // a repeated DLE: the newest one may start the frame
+                    raw.write(b);
+                    return;
+                }
                 if (b == Frame.STX) {
                     phase = Phase.BODY;
                     body.reset();
@@ -46,6 +54,11 @@ public final class FrameParser {
                 }
                 return;
             case BODY:
+                if (body.size() > MAX_BODY) {
+                    fail("frame longer than " + MAX_BODY + " bytes");
+                    if (b == Frame.DLE) feed(b); // it may be the start of the next frame
+                    return;
+                }
                 if (!escaped) {
                     if (b == Frame.DLE) {
                         escaped = true;
@@ -61,7 +74,7 @@ public final class FrameParser {
                     finish();
                 } else if (b == Frame.STX) {
                     // a new frame started before this one ended: drop the old one
-                    callback.onBadFrame("frame restarted before ETX", raw.toByteArray());
+                    report("frame restarted before ETX", raw.toByteArray());
                     raw.reset();
                     raw.write(Frame.DLE);
                     raw.write(Frame.STX);
@@ -77,7 +90,7 @@ public final class FrameParser {
         byte[] r = raw.toByteArray();
         reset();
         if (b.length < 4) {
-            callback.onBadFrame("frame too short", r);
+            report("frame too short", r);
             return;
         }
         int id = b[0] & 0xFF;
@@ -87,7 +100,7 @@ public final class FrameParser {
         int sum = b[b.length - 1] & 0xFF;
         int expected = Frame.checksum(id, type, data);
         if (sum != expected) {
-            callback.onBadFrame(String.format("checksum %02X, expected %02X", sum, expected), r);
+            report(String.format("checksum %02X, expected %02X", sum, expected), r);
             return;
         }
         callback.onFrame(new Frame(id, type, data));
@@ -96,7 +109,12 @@ public final class FrameParser {
     private void fail(String reason) {
         byte[] r = raw.toByteArray();
         reset();
-        callback.onBadFrame(reason, r);
+        report(reason, r);
+    }
+
+    /** Reports a dropped frame with at most its first 64 bytes, so junk can't flood the log. */
+    private void report(String reason, byte[] raw) {
+        callback.onBadFrame(reason, raw.length > 64 ? java.util.Arrays.copyOf(raw, 64) : raw);
     }
 
     private void reset() {

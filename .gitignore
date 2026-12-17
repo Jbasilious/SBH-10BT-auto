@@ -4,3 +4,7 @@ app/build/
 local.properties
 *.keystore
 release/
+keystore.properties
+*.jks
+*.p12
+sph-buttons-signing/

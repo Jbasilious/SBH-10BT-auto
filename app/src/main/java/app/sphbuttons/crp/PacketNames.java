@@ -522,6 +522,11 @@ public final class PacketNames {
         ACKS.put(key(0x35, 0x01, 0x20), key(0x34, 0x01, 0xC0)); // CUSTOM_EQUALIZER_SETTING_INFO_NOTIFICATION
         ACKS.put(key(0x37, 0x01, 0x00), key(0x36, 0x01, 0xC0)); // DEVICE_INTERRUPT_NOTIFICATION
     }
+    /** Every packet type the stereo can send (for tests). */
+    static java.util.Set<Integer> incomingKeys() {
+        return java.util.Collections.unmodifiableSet(INCOMING.keySet());
+    }
+
     public static String incoming(int id, int type, int d0) {
         String n = INCOMING.get(key(id, type, d0)); return n != null ? n : "UNKNOWN";
     }
