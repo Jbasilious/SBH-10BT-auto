@@ -217,6 +217,54 @@ public class CarFlowTest {
     }
 
     @Test
+    public void knobMovesHighlightAndPushSelects() {
+        TestData.messages(app);
+        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().visible().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull("no highlight until the knob is used", a.rotaryFocus());
+
+        String r = a.rotary("KNOB_RIGHT");
+        assertNotNull(r, a.rotaryFocus());
+        // turn until the Music rail button is highlighted
+        for (int i = 0; i < 40 && !"Music".contentEquals(String.valueOf(a.rotaryFocus().getContentDescription())); i++) {
+            a.rotary("KNOB_RIGHT");
+        }
+        assertEquals("Music", String.valueOf(a.rotaryFocus().getContentDescription()));
+        assertNotNull("highlight drawn", a.rotaryFocus().getForeground());
+
+        r = a.rotary("KNOB_PUSH");
+        assertEquals("pressed Music", r);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(CarActivity.MEDIA, a.panel());
+        assertEquals("highlight stays on the rail", "Music", String.valueOf(a.rotaryFocus().getContentDescription()));
+
+        // turning left goes back; it never runs off either end
+        a.rotary("KNOB_LEFT");
+        assertEquals("Navigate", String.valueOf(a.rotaryFocus().getContentDescription()));
+        for (int i = 0; i < 60; i++) a.rotary("KNOB_LEFT");
+        assertNotNull(a.rotaryFocus());
+
+        // touching the screen hides the highlight
+        a.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 5, 5, 0));
+        assertNull(a.rotaryFocus());
+    }
+
+    @Test
+    public void knobWorksInsideTheReplyConfirmation() {
+        TestData.messages(app);
+        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().visible().get();
+        a.confirmReply(Conversations.recent().get(0), "On my way");
+        shadowOf(Looper.getMainLooper()).idle();
+        a.rotary("KNOB_RIGHT");
+        assertEquals("only the confirmation's buttons are reachable", "Send", String.valueOf(a.rotaryFocus().getContentDescription()));
+        a.rotary("KNOB_RIGHT");
+        a.rotary("KNOB_RIGHT");
+        assertEquals("Cancel", String.valueOf(a.rotaryFocus().getContentDescription()));
+        a.rotary("KNOB_PUSH");
+        assertFalse(a.confirmShowing());
+    }
+
+    @Test
     public void openingAConversationUsesTheNarrowestBackgroundStartMode() throws Exception {
         if (android.os.Build.VERSION.SDK_INT >= 36) {
             int ifVisible = android.app.ActivityOptions.class.getField("MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE").getInt(null);

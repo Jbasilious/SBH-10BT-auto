@@ -339,6 +339,12 @@ public class CarActivity extends Activity implements AppLog.Watcher {
         }
         shownSignature = sig;
         markRail();
+        if (rotaryFocus != null && !railItems.containsValue(rotaryFocus)) {
+            // the highlighted view is about to be replaced: highlight the same rail item or start over
+            View keep = rotaryFocus;
+            clearRotary();
+            rotaryActive = keep != null;
+        }
         content.removeAllViews();
         progress = null;
         View v;
@@ -1003,6 +1009,98 @@ public class CarActivity extends Activity implements AppLog.Watcher {
 
     boolean confirmShowing() {
         return overlay.getVisibility() == View.VISIBLE;
+    }
+
+    // ------------------------------------------------------------------ knob control
+
+    private View rotaryFocus;
+    private boolean rotaryActive;
+
+    /** The open car screen, for routing knob turns to it (null if not open). */
+    static CarActivity visibleInstance() {
+        CarActivity a = current.get();
+        return a != null && visible && !a.isFinishing() ? a : null;
+    }
+
+    /** Knob turned or pushed: move the highlight through the screen's buttons, or press the highlighted one. */
+    String rotary(String knob) {
+        List<View> targets = new ArrayList<>();
+        View root = overlay.getVisibility() == View.VISIBLE ? overlay : getWindow().getDecorView();
+        // the container itself is never a stop (the confirm backdrop is clickable only to block touches)
+        if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int c = 0; c < g.getChildCount(); c++) collectTargets(g.getChildAt(c), targets);
+        }
+        if (targets.isEmpty()) return "nothing to select";
+        int i = rotaryFocus == null ? -1 : targets.indexOf(rotaryFocus);
+        switch (knob) {
+            case "KNOB_RIGHT":
+                i = i < 0 ? 0 : Math.min(targets.size() - 1, i + 1);
+                break;
+            case "KNOB_LEFT":
+                i = i < 0 ? 0 : Math.max(0, i - 1);
+                break;
+            case "KNOB_PUSH":
+                if (i < 0 || !rotaryActive) {
+                    i = 0;
+                    break;
+                }
+                View pressed = targets.get(i);
+                String what = describe(pressed);
+                pressed.performClick();
+                return "pressed " + what;
+            default:
+                return "unknown knob action";
+        }
+        setRotaryFocus(targets.get(i));
+        return "highlighted " + describe(rotaryFocus);
+    }
+
+    View rotaryFocus() {
+        return rotaryActive ? rotaryFocus : null;
+    }
+
+    private static String describe(View v) {
+        CharSequence d = v.getContentDescription();
+        if (d != null) return d.toString();
+        if (v instanceof TextView) return ((TextView) v).getText().toString();
+        return v.getClass().getSimpleName();
+    }
+
+    /** Every visible, tappable view, in screen order. */
+    private static void collectTargets(View v, List<View> out) {
+        if (!v.isShown() || !v.isEnabled()) return;
+        if (v.isClickable() && v.getWidth() > 0 && v.getHeight() > 0) out.add(v);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectTargets(g.getChildAt(i), out);
+        }
+    }
+
+    private void setRotaryFocus(View v) {
+        if (rotaryFocus != null) rotaryFocus.setForeground(null);
+        rotaryFocus = v;
+        rotaryActive = true;
+        if (v == null) return;
+        android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+        ring.setColor(0x1FFFFFFF);
+        ring.setStroke(CarUi.dp(this, 4), 0xFFFFFFFF);
+        ring.setCornerRadius(Math.min(v.getWidth(), v.getHeight()) / 2f);
+        v.setForeground(ring);
+        android.graphics.Rect r = new android.graphics.Rect(0, 0, v.getWidth(), v.getHeight());
+        v.requestRectangleOnScreen(r, false);
+    }
+
+    private void clearRotary() {
+        if (rotaryFocus != null) rotaryFocus.setForeground(null);
+        rotaryFocus = null;
+        rotaryActive = false;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (rotaryActive && ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) clearRotary();
+        return super.dispatchTouchEvent(ev);
     }
 
     // ------------------------------------------------------------------ leaving

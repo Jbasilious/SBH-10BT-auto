@@ -88,6 +88,7 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         choice("car_bar_side", "right", new String[]{"right", "left"}, new String[]{"Right edge", "Left edge"});
         check("car_over_lock", true, "Show the car screen on top of the lock screen");
         check("read_back", true, "Read my voice replies back before sending");
+        check("knob_screen", true, "Use the stereo's knob to move around the car screen while it's open");
 
         heading("Setup");
         note("Each step only needs doing once.");

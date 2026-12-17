@@ -305,6 +305,18 @@ public class CrpService extends Service {
 
                 @Override
                 public void onButton(String name) {
+                    if (name.startsWith("KNOB_") && Actions.prefs(CrpService.this).getBoolean("knob_screen", true)
+                            && CarActivity.visibleInstance() != null) {
+                        // the knob drives the car screen while it is open
+                        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                            CarActivity a = CarActivity.visibleInstance();
+                            String r = a == null ? "car screen closed" : a.rotary(name);
+                            AppLog.lastButton = name;
+                            AppLog.lastAction = r;
+                            AppLog.add("BUTTON " + name + " -> " + r);
+                        });
+                        return;
+                    }
                     String result = Actions.run(CrpService.this, name);
                     AppLog.lastButton = name;
                     AppLog.lastAction = result;

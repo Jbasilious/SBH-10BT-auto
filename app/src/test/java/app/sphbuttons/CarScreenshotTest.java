@@ -76,6 +76,23 @@ public class CarScreenshotTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    public void knobHighlight() throws Exception {
+        TestData.music(app, true);
+        TestData.navigation();
+        TestData.messages(app);
+        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().visible().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        Shots.screen(a, "car_knob_port", 1080, 2340); // lay out once at full size
+        for (int i = 0; i < 30; i++) {
+            a.rotary("KNOB_RIGHT");
+            if (a.rotaryFocus() != null && "Pause".contentEquals(String.valueOf(a.rotaryFocus().getContentDescription()))) break;
+        }
+        shadowOf(Looper.getMainLooper()).idle();
+        Shots.screen(a, "car_knob_port", 1080, 2340);
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     public void carBar() throws Exception {
         TestData.music(app, true);
         TestData.messages(app);

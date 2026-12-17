@@ -170,6 +170,17 @@ public class AppFlowTest {
     }
 
     @Test
+    public void knobDrivesTheCarScreenWhileItIsOpen() throws Exception {
+        connectStereo();
+        CarActivity a = Robolectric.buildActivity(CarActivity.class).setup().visible().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        drainActivities();
+        stereo.send(Frame.of(0x21, 0x00, 0x00, 1, 2)); // knob right, two clicks
+        waitFor("highlight moved by the knob", () -> a.rotaryFocus() != null && AppLog.lastAction.startsWith("highlighted"));
+        assertEquals("knob events do not run their normal action", null, shadowOf(app).getNextStartedActivity());
+    }
+
+    @Test
     public void stereoConnectOpensCarScreen() throws Exception {
         CarMode.active = false;
         connectStereo();
