@@ -25,6 +25,13 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
 - Icons are from Google's Material icons (Apache License 2.0, see `docs/MATERIAL-ICONS-LICENSE.txt`).
 - `docs/PROTOCOL.md`: what is known about the protocol.
 
+## Design decisions
+
+- **No driving lock-out.** Passengers use the car screen too, so nothing is limited while the car is
+  moving (no shortened lists, hidden text or disabled buttons), even though the stereo reports the
+  parking brake.
+- **Phone microphone by default.** The stereo has no microphone connected; the stereo mic is an option.
+
 ## Testing at home with the PC stereo simulator
 
 `tools/stereo_sim.py` pretends to be the SPH-10BT over Wi-Fi (Python 3, nothing to install).
