@@ -44,10 +44,23 @@ public final class CarMode {
         AppLog.notifyWatchers();
     }
 
+    /**
+     * The stereo's Bluetooth link is gone: car mode off now, and every screen of this app closes
+     * (car screen, car bar, settings); anything being read aloud stops.
+     */
+    public static void quit(Context c, String why) {
+        AppLog.add("Closing the app: " + why);
+        Messages.stopSpeaking();
+        stop(c);
+        main.post(MainActivity::finishIfOpen);
+    }
+
     /** The stereo connected: turn car mode on and show the car screen, if the user wants that. */
     public static void onStereoConnected(Context c) {
         if (!Actions.prefs(c).getBoolean("car_auto", true)) return;
-        start(c, !active || !CarActivity.visible, "stereo connected");
+        boolean open = !active || !CarActivity.visible;
+        start(c, false, "stereo connected");
+        if (open) CarActivity.openOnConnect(c);
     }
 
     /** The stereo went away: end car mode unless it comes back within a minute (a restart, a tunnel...). */

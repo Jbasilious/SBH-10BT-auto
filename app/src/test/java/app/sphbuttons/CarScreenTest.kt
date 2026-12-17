@@ -211,6 +211,7 @@ class CarBarRenderTest {
         TestData.apps(app)
         TestData.music(app, true)
         TestData.messages(app)
+        rule.mainClock.autoAdvance = false // keep it unfolded for the picture
         rule.setContent {
             CarTheme(true) {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(androidx.compose.ui.graphics.Color(0xFFDDE6E1))) {
@@ -218,11 +219,138 @@ class CarBarRenderTest {
                 }
             }
         }
-        rule.waitForIdle()
+        rule.mainClock.advanceTimeByFrame()
         rule.onNodeWithContentDescription("Pause").assertExists()
         rule.onNodeWithText("3").assertExists()
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
         val dir = File(System.getProperty("shots.dir", "build/shots")).apply { mkdirs() }
         File(dir, "car2_bar.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
+
+/** The car screen in split screen beside Maps or Spotify: compact docks at different sizes. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [37])
+class DockRenderTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<CarActivity>()
+
+    @Before
+    fun data() {
+        TestReset.all()
+        AppState.tickerEnabled = false
+        val app = RuntimeEnvironment.getApplication()
+        TestData.apps(app)
+        TestData.music(app, true)
+        TestData.navigation()
+        TestData.messages(app)
+        AppState.bump()
+    }
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val dir = File(System.getProperty("shots.dir", "build/shots")).apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h260dp-xxhdpi")
+    fun portraitThird() {
+        rule.onNodeWithContentDescription("Phone").assertExists()
+        shot("dock_strip_port30")
+        rule.onNodeWithContentDescription("Messages").performClick()
+        assertEquals(CarActivity.MESSAGES, rule.activity.panel())
+        shot("dock_strip_messages")
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(CarActivity.HOME, rule.activity.panel())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h96dp-xxhdpi")
+    fun portraitTenth() {
+        rule.onNodeWithContentDescription("Voice assistant").assertExists()
+        rule.onNodeWithContentDescription("Pause").assertExists()
+        shot("dock_bar_port10")
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h390dp-xxhdpi")
+    fun landscapeThird() {
+        rule.onNodeWithText("Turn right onto Harbor Blvd").assertExists()
+        shot("dock_column_land30")
+    }
+
+    @Test
+    @Config(qualifiers = "w104dp-h390dp-xxhdpi")
+    fun landscapeTenth() {
+        rule.onNodeWithContentDescription("Voice assistant").assertExists()
+        shot("dock_rail_land10")
+    }
+
+    @Test
+    @Config(qualifiers = "w450dp-h390dp-xxhdpi")
+    fun landscapeHalfUsesTheFullLayout() {
+        rule.onNodeWithContentDescription("Leave car screen").assertExists()
+        shot("dock_full_land50")
+    }
+
+    @Test
+    fun sizes() {
+        fun d(w: Int, h: Int) = dockFor(androidx.compose.ui.unit.Dp(w.toFloat()), androidx.compose.ui.unit.Dp(h.toFloat()))
+        assertEquals(Dock.FULL, d(411, 860))   // portrait phone, full screen
+        assertEquals(Dock.FULL, d(384, 800))
+        assertEquals(Dock.FULL, d(360, 700))   // small phone
+        assertEquals(Dock.FULL, d(860, 390))   // landscape phone, full screen
+        assertEquals(Dock.FULL, d(740, 300))   // landscape, short screen
+        assertEquals(Dock.STRIP, d(411, 255))  // portrait split 70:30
+        assertEquals(Dock.BAR, d(411, 85))     // portrait split 90:10
+        assertEquals(Dock.COLUMN, d(275, 390)) // landscape split 70:30
+        assertEquals(Dock.RAIL, d(90, 390))    // landscape split 90:10
+    }
+}
+
+/** The car bar folds into a tab after a few seconds and opens again when tapped. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [37], qualifiers = "w411dp-h891dp-xxhdpi")
+class CarBarFoldTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    @Test
+    fun foldsAndOpens() {
+        AppState.tickerEnabled = false
+        val app = RuntimeEnvironment.getApplication()
+        TestReset.all()
+        TestData.apps(app)
+        TestData.messages(app)
+        rule.mainClock.autoAdvance = false
+        rule.setContent { CarTheme(true) { CarBarContent(app) } }
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithContentDescription("Navigation").assertExists()
+        rule.mainClock.advanceTimeBy(CarBar.FOLD_AFTER_MS + 500)
+        rule.onNodeWithContentDescription("Navigation").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Open the car bar").assertExists()
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val dir = File(System.getProperty("shots.dir", "build/shots")).apply { mkdirs() }
+        File(dir, "car2_bar_folded.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.onNodeWithContentDescription("Open the car bar").performClick()
+        rule.waitForIdle() // lets Compose see the state change (the main looper is paused in tests)
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithContentDescription("Navigation").assertExists()
+    }
+
+    @Test
+    fun staysOpenWhenFoldingIsOff() {
+        AppState.tickerEnabled = false
+        val app = RuntimeEnvironment.getApplication()
+        TestReset.all()
+        Actions.prefs(app).edit().putBoolean("car_bar_fold", false).apply()
+        rule.mainClock.autoAdvance = false
+        rule.setContent { CarTheme(true) { CarBarContent(app) } }
+        rule.mainClock.advanceTimeBy(CarBar.FOLD_AFTER_MS * 3)
+        rule.onNodeWithContentDescription("Navigation").assertExists()
     }
 }

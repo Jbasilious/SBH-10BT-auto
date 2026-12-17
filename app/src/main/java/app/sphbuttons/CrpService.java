@@ -101,6 +101,7 @@ public class CrpService extends Service {
         IntentFilter f = new IntentFilter();
         f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
         f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
         f.addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED);
         f.addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED);
         if (Build.VERSION.SDK_INT >= 33) {
@@ -186,8 +187,16 @@ public class CrpService extends Service {
                     }
                     break;
                 case BluetoothDevice.ACTION_ACL_DISCONNECTED:
-                    if (looksLikeStereo(c, d)) AppLog.add("Phone's Bluetooth disconnected from the stereo");
+                    if (looksLikeStereo(c, d)) {
+                        AppLog.add("Phone's Bluetooth disconnected from the stereo");
+                        stereoGone("stereo's Bluetooth disconnected");
+                    }
                     break;
+                case BluetoothAdapter.ACTION_STATE_CHANGED: {
+                    int st = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
+                    if (st == BluetoothAdapter.STATE_TURNING_OFF || st == BluetoothAdapter.STATE_OFF) stereoGone("Bluetooth turned off");
+                    break;
+                }
                 case BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED: {
                     int st = i.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
                     String what = st == BluetoothHeadset.STATE_AUDIO_CONNECTED ? "OPEN (stereo mic and speakers in use)"
@@ -203,6 +212,26 @@ public class CrpService extends Service {
             }
         }
     };
+
+    /**
+     * The phone lost its Bluetooth link to the stereo (the car was switched off, or Bluetooth was
+     * turned off): end the session and close the app's screens at once, unless the user prefers
+     * the old minute's grace. A Wi-Fi test session is left alone. Listening carries on, so the
+     * app comes back by itself when the stereo connects again.
+     */
+    void stereoGone(String why) {
+        if (!Actions.prefs(this).getBoolean("quit_on_disconnect", true)) return;
+        if (socket != null) { // a Bluetooth session (a Wi-Fi test session is left running)
+            CrpSession cs = session;
+            if (cs != null) cs.close();
+            BluetoothSocket s = socket;
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+        CarMode.quit(this, why);
+    }
 
     /** When the phone connects to the stereo, give the stereo a few seconds, then nudge it if it hasn't connected. */
     private void scheduleAutoNudge(String address) {
@@ -305,6 +334,11 @@ public class CrpService extends Service {
 
                 @Override
                 public void onButton(String name) {
+                    if (name.startsWith("KNOB_") && !Actions.prefs(CrpService.this).getBoolean("knob_seen", false)) {
+                        // Shared Pioneer protocol: only some models have a knob. Show its settings once one is used.
+                        Actions.prefs(CrpService.this).edit().putBoolean("knob_seen", true).apply();
+                        AppLog.add("This stereo has a knob: its settings are now shown");
+                    }
                     if (name.startsWith("KNOB_") && Actions.prefs(CrpService.this).getBoolean("knob_screen", true)
                             && CarActivity.visibleInstance() != null) {
                         // the knob drives the car screen while it is open

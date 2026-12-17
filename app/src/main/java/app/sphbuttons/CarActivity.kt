@@ -29,6 +29,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -163,6 +165,13 @@ class CarActivity : ComponentActivity() {
     private fun handle(i: Intent?) {
         if (i == null) return
         i.getStringExtra(EXTRA_PANEL)?.let { show(it) }
+        if (i.getBooleanExtra(EXTRA_MAP, false)) {
+            i.removeExtra(EXTRA_MAP)
+            // Like Android Auto's map: the navigation app beside the car screen (split screen).
+            window.decorView.postDelayed({
+                if (visible && !isFinishing) AppLog.lastAction = Actions.perform(this, "open_nav_app")
+            }, 900)
+        }
         i.getStringExtra(EXTRA_REPLY)?.let { key ->
             i.removeExtra(EXTRA_REPLY)
             Conversations.find(key)?.let { c -> window.decorView.post { startReply(c) } }
@@ -301,20 +310,26 @@ class CarActivity : ComponentActivity() {
     }
 
     internal fun openRecents() {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, CallLog.Calls.CONTENT_URI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: ActivityNotFoundException) {
-            Actions.perform(this, "open_dialer")
-        }
+        val r = Actions.start(this, Intent(Intent.ACTION_VIEW, CallLog.Calls.CONTENT_URI), "call history")
+        if (r.startsWith("no app")) Actions.perform(this, "open_dialer")
     }
 
     internal fun launch(pkg: String) {
-        val i = packageManager.getLaunchIntentForPackage(pkg)
-        if (i == null) {
+        if (packageManager.getLaunchIntentForPackage(pkg) == null) {
             Toast.makeText(this, "That app isn't installed", Toast.LENGTH_SHORT).show()
             return
         }
-        startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        AppLog.lastAction = Actions.launch(this, pkg)
+    }
+
+    /** Picking a music app on the car screen makes it the music app that's followed and opened. */
+    internal fun chooseMusic(pkg: String) {
+        if (pkg != MediaBridge.chosenApp(this)) {
+            Actions.prefs(this).edit().putString("music_package", pkg).apply()
+            AppLog.add("Music app chosen on the car screen: $pkg")
+            MediaBridge.refresh()
+        }
+        launch(pkg)
     }
 
     internal fun askExit() {
@@ -377,6 +392,7 @@ class CarActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PANEL = "panel"
         const val EXTRA_REPLY = "reply_key"
+        const val EXTRA_MAP = "map_beside"
         const val HOME = "home"
         const val MEDIA = "media"
         const val PHONE = "phone"
@@ -389,10 +405,33 @@ class CarActivity : ComponentActivity() {
         private var current = WeakReference<CarActivity>(null)
 
         @JvmStatic
-        fun open(c: Context, panel: String?) {
+        fun open(c: Context, panel: String?) = open(c, panel, false)
+
+        /**
+         * Opens the car screen. With [beside] (from the car bar, over another app) it opens in split
+         * screen next to that app, so Maps or Spotify stay in view beside it.
+         */
+        @JvmStatic
+        fun open(c: Context, panel: String?, beside: Boolean) {
             val i = Intent(c, CarActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            if (beside && Actions.prefs(c).getBoolean("car_split", true)) i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
             if (panel != null) i.putExtra(EXTRA_PANEL, panel)
+            try {
+                c.startActivity(i)
+            } catch (e: RuntimeException) {
+                AppLog.add("Car screen could not open: ${e.message}")
+            }
+        }
+
+        /** The stereo connected: the car screen, and the map beside it if the user wants that. */
+        @JvmStatic
+        fun openOnConnect(c: Context) {
+            val p = Actions.prefs(c)
+            val i = Intent(c, CarActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .putExtra(EXTRA_PANEL, HOME)
+            if (p.getBoolean("map_on_connect", true) && p.getBoolean("car_split", true)) i.putExtra(EXTRA_MAP, true)
             try {
                 c.startActivity(i)
             } catch (e: RuntimeException) {
@@ -438,14 +477,20 @@ class CarActivity : ComponentActivity() {
 @Composable
 fun CarScreen(a: CarActivity) {
     observeApp()
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val confirm = a.confirmStateValue()
     BackHandler(enabled = a.panel() != CarActivity.HOME || confirm != null) { a.goBack() }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        Box(Modifier.safeDrawingPadding()) {
+        BoxWithConstraints(Modifier.safeDrawingPadding()) {
+            // In split screen next to Maps or Spotify the car screen gets a strip of the display:
+            // it then shows a compact dock instead of the full layout.
+            val dock = dockFor(maxWidth, maxHeight)
+            val wide = maxWidth > maxHeight && maxWidth >= 600.dp
+            val landscape = if (dock == Dock.FULL) wide else false
             if (confirm != null) {
                 ConfirmReply(a, confirm.first, confirm.second, landscape)
+            } else if (dock != Dock.FULL) {
+                DockedScreen(a, dock)
             } else if (landscape) {
                 Row(Modifier.fillMaxSize()) {
                     CarRail(a)
@@ -743,11 +788,12 @@ private fun MediaCard(a: CarActivity, landscape: Boolean) {
             Art(m, if (landscape) 112.dp else 96.dp)
             Column(Modifier.padding(start = 16.dp)) {
                 Text(m.title.ifEmpty { m.appLabel }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (m.artist.isNotEmpty()) Text(m.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = if (m.closed) "Not playing \u00B7 press play to start" else m.artist
+                if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(10.dp))
-        TrackProgress(m)
+        if (!m.closed) TrackProgress(m)
         Controls(a, m, 60.dp, 80.dp)
     }
 }
@@ -816,35 +862,36 @@ private fun MediaPanel(a: CarActivity, landscape: Boolean) {
                         modifier = if (landscape) Modifier.padding(start = 24.dp) else Modifier.fillMaxWidth().padding(top = 16.dp)) {
                         Text(m.title.ifEmpty { m.appLabel }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = if (landscape) TextAlign.Start else TextAlign.Center)
-                        if (m.artist.isNotEmpty()) Text(m.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        val sub = if (m.closed) "Not playing \u00B7 press play to start" else m.artist
+                        if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         TextButton(onClick = { a.launch(m.pkg) }, modifier = Modifier.knobFocus("Open ${m.appLabel}", RoundedCornerShape(50))) { Text(m.appLabel) }
                     }
                 }
                 if (landscape) Row(verticalAlignment = Alignment.CenterVertically) { Art(m, 160.dp); info() }
                 else Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) { Art(m, 220.dp); info() }
                 Spacer(Modifier.height(8.dp))
-                TrackProgress(m)
+                if (!m.closed) TrackProgress(m)
                 Controls(a, m, 68.dp, 92.dp)
             }
         }
         CarCard {
             CardHeader(R.drawable.ic_library_music, "Music apps")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                MediaBridge.mediaApps(c).forEach { pkg -> AppTile(a, pkg, selected = pkg == m.pkg) }
+                MediaBridge.mediaApps(c).forEach { pkg -> AppTile(a, pkg, selected = pkg == m.pkg) { a.chooseMusic(pkg) } }
             }
         }
     }
 }
 
 @Composable
-private fun AppTile(a: CarActivity, pkg: String, selected: Boolean = false, modifier: Modifier = Modifier) {
+private fun AppTile(a: CarActivity, pkg: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit = { a.launch(pkg) }) {
     val c = LocalContext.current
     val label = appLabel(c, pkg)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.widthIn(min = 92.dp).knobFocus(label, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-            .clickable { a.launch(pkg) }.padding(10.dp),
+            .clickable(onClick = onClick).padding(10.dp),
     ) {
         AppIcon(c, pkg, 56.dp)
         Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
@@ -1036,7 +1083,8 @@ private fun ChooseCarApps(a: CarActivity, close: () -> Unit) {
 @Composable
 private fun ConfirmReply(a: CarActivity, c: Conversations.Conversation, said: String, landscape: Boolean) {
     val to = c.from.ifEmpty { c.appLabel }
-    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Box(Modifier.verticalScroll(rememberScrollState()).fillMaxWidth().heightIn(min = maxHeight).padding(16.dp), contentAlignment = Alignment.Center) {
         Card(
             shape = RoundedCornerShape(32.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -1053,6 +1101,218 @@ private fun ConfirmReply(a: CarActivity, c: Conversations.Conversation, said: St
                     BigButton(R.drawable.ic_close, "Cancel", primary = false, modifier = Modifier.weight(1f)) { a.hideConfirm() }
                 }
             }
+        }
+    }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ docked (split screen)
+
+/** How much room the car screen has: all of it, or a strip beside another app in split screen. */
+enum class Dock { FULL, STRIP, COLUMN, BAR, RAIL }
+
+internal fun dockFor(w: Dp, h: Dp): Dock = when {
+    w < 150.dp -> Dock.RAIL                 // a sliver beside the app (landscape, about 10%)
+    h < 150.dp -> Dock.BAR                  // a sliver above or below it (portrait, about 10%)
+    w < 340.dp && h > w -> Dock.COLUMN      // a third of a landscape screen
+    h < 320.dp && w < 640.dp -> Dock.STRIP  // a third of a portrait screen
+    else -> Dock.FULL
+}
+
+/**
+ * The car screen beside another app: next turn, what's playing, the newest message, and buttons
+ * for the assistant, phone and messages, so Maps or Spotify can have most of the screen.
+ */
+@Composable
+fun DockedScreen(a: CarActivity, dock: Dock) {
+    observeApp()
+    val bg = MaterialTheme.colorScheme.surfaceContainerLow
+    when (dock) {
+        Dock.RAIL -> Column(
+            Modifier.fillMaxSize().background(bg).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+        ) { DockClock(); MicButton(a, 56.dp); TinyButtons(a, vertical = true) }
+        Dock.BAR -> Row(
+            Modifier.fillMaxSize().background(bg).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            MicButton(a, 52.dp)
+            if (NavWatcher.active()) NavMini(a, Modifier.weight(1f)) else MiniPlayer(a, Modifier.weight(1f), next = false)
+            TinyButtons(a, vertical = false, withNav = !NavWatcher.active())
+        }
+        Dock.STRIP, Dock.COLUMN -> {
+            if (a.panel() != CarActivity.HOME) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                        IconButton(onClick = { a.show(CarActivity.HOME) }, modifier = Modifier.knobFocus("Back").size(52.dp)) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+                        }
+                        Text(panelTitle(a.panel()), style = MaterialTheme.typography.titleLarge)
+                    }
+                    Box(Modifier.weight(1f)) { Panel(a, landscape = false) }
+                }
+                return
+            }
+            val unread = Conversations.recent().firstOrNull { it.unread }
+            if (dock == Dock.STRIP) {
+                Column(Modifier.fillMaxSize().background(bg).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NavMini(a, Modifier.weight(1f))
+                        if (unread != null) MessageMini(a, unread, Modifier.weight(1f), compact = true) else MiniPlayer(a, Modifier.weight(1f), next = false)
+                    }
+                    DockButtons(a)
+                }
+            } else {
+                Column(Modifier.fillMaxSize().background(bg).verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f).padding(start = 8.dp)) { DockClock() }
+                        MicButton(a, 56.dp)
+                    }
+                    NavMini(a, Modifier.fillMaxWidth())
+                    MiniPlayer(a, Modifier.fillMaxWidth(), next = true)
+                    if (unread != null) MessageMini(a, unread, Modifier.fillMaxWidth())
+                    DockButtons(a, mic = false)
+                }
+            }
+        }
+        Dock.FULL -> {}
+    }
+}
+
+private fun panelTitle(p: String) = when (p) {
+    CarActivity.MEDIA -> "Music"
+    CarActivity.PHONE -> "Phone"
+    CarActivity.MESSAGES -> "Messages"
+    CarActivity.APPS -> "Apps"
+    else -> ""
+}
+
+@Composable
+private fun DockClock() {
+    val c = LocalContext.current
+    val now = rememberTicker(1000)
+    Text(DateFormat.getTimeFormat(c).format(Date(now)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+}
+
+/** Phone, messages and apps as a row of large buttons (they open their panels in the dock). */
+@Composable
+private fun DockButtons(a: CarActivity, mic: Boolean = true) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        if (mic) MicButton(a, 56.dp)
+        DockIcon(R.drawable.ic_phone, "Phone") { a.show(CarActivity.PHONE) }
+        DockIcon(R.drawable.ic_chat, "Messages", Conversations.unreadCount()) { a.show(CarActivity.MESSAGES) }
+        DockIcon(R.drawable.ic_music_note, "Music") { a.show(CarActivity.MEDIA) }
+        DockIcon(R.drawable.ic_apps, "Apps") { a.show(CarActivity.APPS) }
+    }
+}
+
+/** For the thinnest docks: play/pause and launchers, no panels (there's no room for them). */
+@Composable
+private fun TinyButtons(a: CarActivity, vertical: Boolean, withNav: Boolean = true) {
+    observeApp()
+    val playing = MediaBridge.now().playing
+    val items: @Composable () -> Unit = {
+        if (withNav) DockIcon(R.drawable.ic_navigation, NavWatcher.title.ifEmpty { "Navigation" }, label = if (vertical) NavWatcher.title else null) {
+            Actions.perform(a, "open_nav_app")
+        }
+        DockIcon(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (playing) "Pause" else "Play") { Actions.perform(a, "play_pause") }
+        DockIcon(R.drawable.ic_phone, "Phone") { AppLog.lastAction = Actions.perform(a, "open_dialer") }
+        DockIcon(R.drawable.ic_chat, "Messages", Conversations.unreadCount()) { AppLog.lastAction = Actions.perform(a, "open_messages") }
+    }
+    if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) { items() }
+    else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) { items() }
+}
+
+@Composable
+private fun DockIcon(icon: Int, desc: String, badge: Int = 0, label: String? = null, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        FilledTonalIconButton(onClick = onClick, modifier = Modifier.knobFocus(desc).size(52.dp)) {
+            if (badge > 0) {
+                BadgedBox(badge = { Badge { Text(if (badge > 9) "9+" else badge.toString()) } }) {
+                    Icon(painterResource(icon), contentDescription = desc, modifier = Modifier.size(26.dp))
+                }
+            } else Icon(painterResource(icon), contentDescription = desc, modifier = Modifier.size(26.dp))
+        }
+        if (!label.isNullOrEmpty()) Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Next turn (or a button to start navigating), small. */
+@Composable
+private fun NavMini(a: CarActivity, modifier: Modifier = Modifier) {
+    observeApp()
+    val c = LocalContext.current
+    val shape = RoundedCornerShape(20.dp)
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.knobFocus("Open navigation", shape).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { AppLog.lastAction = Actions.perform(a, "open_nav_app") }.padding(10.dp)) {
+        val turn = NavWatcher.turnIcon
+        if (NavWatcher.active() && turn != null) Image(turn.asImageBitmap(), contentDescription = null, modifier = Modifier.size(44.dp))
+        else Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+        Column(Modifier.padding(start = 10.dp)) {
+            if (NavWatcher.active()) {
+                Text(NavWatcher.title.ifEmpty { NavWatcher.text }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (NavWatcher.title.isNotEmpty() && NavWatcher.text.isNotEmpty()) {
+                    Text(NavWatcher.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Text("Navigate", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(appLabel(c, Actions.prefs(c).getString("nav_package", Actions.MAPS)!!), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** What's playing, with play/pause (and next, if there's room). */
+@Composable
+private fun MiniPlayer(a: CarActivity, modifier: Modifier = Modifier, next: Boolean) {
+    observeApp()
+    rememberTicker(1000)
+    val m = MediaBridge.now()
+    val shape = RoundedCornerShape(20.dp)
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(8.dp)) {
+        Box(Modifier.knobFocus("Music", shape).clip(RoundedCornerShape(12.dp)).clickable { a.show(CarActivity.MEDIA) }) { Art(m, 48.dp) }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(if (m.empty()) "Music" else m.title.ifEmpty { m.appLabel }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = when {
+                m.empty() -> "Nothing playing"
+                m.closed -> "Not playing"
+                else -> m.artist
+            }
+            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        FilledIconButton(onClick = { AppLog.lastAction = Actions.perform(a, "play_pause") }, modifier = Modifier.knobFocus(if (m.playing) "Pause" else "Play").size(48.dp)) {
+            Icon(painterResource(if (m.playing) R.drawable.ic_pause else R.drawable.ic_play_arrow), contentDescription = if (m.playing) "Pause" else "Play")
+        }
+        if (next) IconButton(onClick = { Actions.perform(a, "next") }, modifier = Modifier.knobFocus("Next").size(44.dp)) {
+            Icon(painterResource(R.drawable.ic_skip_next), contentDescription = "Next")
+        }
+    }
+}
+
+/** The newest unread message, with read-aloud and reply (compact: tap it to hear it, two lines of text). */
+@Composable
+private fun MessageMini(a: CarActivity, c: Conversations.Conversation, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val name = c.from.ifEmpty { c.appLabel }
+    val shape = RoundedCornerShape(20.dp)
+    val read = { AppLog.lastAction = Messages.read(a, c); AppState.bump() }
+    Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.tertiaryContainer)
+            .then(if (compact) Modifier.knobFocus("Read aloud: $name", shape).clickable { read() } else Modifier).padding(8.dp)) {
+        if (!compact) LetterAvatar(name, 40.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(c.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer,
+                maxLines = if (compact) 3 else 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!compact) IconButton(onClick = read, modifier = Modifier.knobFocus("Read aloud: $name").size(44.dp)) {
+            Icon(painterResource(R.drawable.ic_record_voice_over), contentDescription = "Read aloud", tint = MaterialTheme.colorScheme.onTertiaryContainer)
+        }
+        if (c.canReply()) IconButton(onClick = { a.startReply(c) }, modifier = Modifier.knobFocus("Reply: $name").size(44.dp)) {
+            Icon(painterResource(R.drawable.ic_reply), contentDescription = "Reply by voice", tint = MaterialTheme.colorScheme.onTertiaryContainer)
         }
     }
 }

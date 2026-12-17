@@ -190,7 +190,7 @@ public final class Actions {
         return start(c, i, "messages");
     }
 
-    private static String launch(Context c, String pkg) {
+    static String launch(Context c, String pkg) {
         if (pkg == null || pkg.isEmpty()) return "no app chosen";
         Intent i = c.getPackageManager().getLaunchIntentForPackage(pkg);
         if (i == null) return pkg + " is not installed";
@@ -199,6 +199,7 @@ public final class Actions {
 
     static String start(Context c, Intent i, String what) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (besideCarScreen(c)) i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
         try {
             c.startActivity(i);
             return what;
@@ -207,9 +208,21 @@ public final class Actions {
         }
     }
 
+    /**
+     * While the car screen is showing, apps open next to it in split screen (as in Android Auto,
+     * where apps show beside its rail), if the user hasn't turned that off. Android decides:
+     * an app that doesn't support split screen opens full screen, with the car bar over it.
+     */
+    static boolean besideCarScreen(Context c) {
+        return CarActivity.visible && prefs(c).getBoolean("car_split", true);
+    }
+
     /** Controls the music app that is playing; falls back to a system media key. */
     private static String media(Context c, String id, int code) {
-        if (MediaBridge.control(id)) return id.replace('_', ' ') + " -> " + MediaBridge.followedApp();
+        if (MediaBridge.control(id)) {
+            String followed = MediaBridge.followedApp();
+            return id.replace('_', ' ') + " -> " + (followed != null ? followed : MediaBridge.chosenApp(c) + " (not running)");
+        }
         return mediaKey(c, code);
     }
 

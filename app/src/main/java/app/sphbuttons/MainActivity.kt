@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
+        current = java.lang.ref.WeakReference(this)
         enableEdgeToEdge()
         val crash = App.takeLastCrash(this)
         setContent {
@@ -264,6 +265,13 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val SMART_SYNC = "jp.pioneer.carsync"
+        private var current = java.lang.ref.WeakReference<MainActivity>(null)
+
+        /** Closes the settings screen if it's open (the stereo disconnected). */
+        @JvmStatic
+        fun finishIfOpen() {
+            current.get()?.let { if (!it.isFinishing) it.finishAndRemoveTask() }
+        }
 
         val STEREO_BUTTONS = listOf("NAVI", "NAVI_LONG", "MUSIC", "MUSIC_LONG", "PHONE", "PHONE_LONG", "MAIL", "MAIL_LONG",
             "VOICE", "VOICE_LONG", "BACK", "BACK_LONG", "APP", "AV")
@@ -341,7 +349,9 @@ fun SettingsScreen(a: MainActivity, initialCrash: String?) {
             item { MessagesGroup() }
             item { ConnectionGroup() }
             item { ButtonsGroup("Button actions", "Tap a button to change what it does. Holding a button can do something different from a short press.", MainActivity.STEREO_BUTTONS) { mappingFor = it } }
-            item { ButtonsGroup("Knob", "While the car screen is open, the knob moves around it instead (see Car screen).", MainActivity.KNOB) { mappingFor = it } }
+            if (Actions.prefs(a).getBoolean("knob_seen", false)) {
+                item { ButtonsGroup("Knob", "While the car screen is open, the knob moves around it instead (see Car screen).", MainActivity.KNOB) { mappingFor = it } }
+            }
             item { ButtonsGroup("Media buttons", "Sent by the stereo while its source is App.", MainActivity.MEDIA) { mappingFor = it } }
             item { TestingGroup(a) }
             item { LogGroup(a) }
@@ -505,11 +515,15 @@ fun CarScreenGroup(a: MainActivity) {
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SwitchRow("Open it when the stereo connects", "car_auto", true)
+        SwitchRow("Open apps beside the car screen", "car_split", true, "Split screen, like Android Auto. Drag the divider to resize; apps that can't split open full screen")
+        SwitchRow("Show the map beside it when the stereo connects", "map_on_connect", true)
         SwitchRow("Car bar over other apps", "car_bar", true, "Maps, Spotify and others")
+        SwitchRow("Fold the car bar into a small tab", "car_bar_fold", true, "After a few seconds; tap the tab to open it")
         RadioRows("car_bar_side", "right", listOf("right" to "Car bar on the right edge", "left" to "Car bar on the left edge"))
         SwitchRow("Show on top of the lock screen", "car_over_lock", true)
         SwitchRow("Read my voice replies back before sending", "read_back", true)
-        SwitchRow("Stereo knob moves around the car screen", "knob_screen", true, "While the car screen is open")
+        // Only stereos with a knob (other Pioneer models) send knob turns; the SPH-10BT has none.
+        if (Actions.prefs(a).getBoolean("knob_seen", false)) SwitchRow("Stereo knob moves around the car screen", "knob_screen", true, "While the car screen is open")
         SwitchRow("Use wallpaper colors", "wallpaper_colors", true, if (Build.VERSION.SDK_INT >= 31) "Material You, here and on the car screen" else "Needs Android 12 or newer")
     }
 }
@@ -601,8 +615,16 @@ fun AppsGroup(a: MainActivity, pick: (String, String) -> Unit) {
 }
 
 @Composable
-fun MusicGroup() = SettingsGroup("Music", "When a music app starts playing and the stereo is on radio or off:") {
-    RadioRows("auto_source", "bt", listOf("bt" to "Switch the stereo to Bluetooth audio", "app" to "Switch to its App source (shows song details)", "none" to "Don't switch"))
+fun MusicGroup() {
+    val c = LocalContext.current
+    val chosen = appLabel(c, MediaBridge.chosenApp(c))
+    SettingsGroup("Music", "Which app the car screen, car bar and stereo's media buttons control:") {
+        RadioRows("music_follow", "chosen", listOf(
+            "chosen" to "Only $chosen (play starts it when it's closed)",
+            "any" to "Any music app that's playing (never video calls or browsers)"))
+        SectionTitle("When music starts playing and the stereo is on radio or off:", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
+        RadioRows("auto_source", "bt", listOf("bt" to "Switch the stereo to Bluetooth audio", "app" to "Switch to its App source (shows song details)", "none" to "Don't switch"))
+    }
 }
 
 @Composable
@@ -623,6 +645,8 @@ fun MessagesGroup() = SettingsGroup("Messages", "Works with texting and chat app
 fun ConnectionGroup() = SettingsGroup("Connection") {
     SwitchRow("Start automatically", "start_on_boot", true, "After a restart, and when the phone connects to the stereo")
     SwitchRow("Ask the stereo to connect if it doesn't by itself", "auto_nudge", true)
+    SwitchRow("Close the app when the stereo disconnects", "quit_on_disconnect", true,
+        "When the car is switched off or Bluetooth is turned off. Off: wait a minute first. It still starts again when the stereo reconnects.")
 }
 
 @Composable

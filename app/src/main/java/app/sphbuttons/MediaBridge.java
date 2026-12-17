@@ -15,9 +15,11 @@ import java.util.List;
 import app.sphbuttons.crp.CrpSession;
 
 /**
- * Follows whichever music or podcast app is playing (Spotify, YouTube Music, podcasts...):
+ * Follows the chosen music app (Spotify unless changed), or optionally any music app:
  * sends its song details to the stereo, reports play/pause, and lets the stereo's media
- * buttons control it. Needs notification access, which is how Android lets apps see media sessions.
+ * buttons control it. Other apps that hold a media session (video calls, browsers) are ignored.
+ * When the chosen app isn't running, play starts it. Needs notification access, which is how
+ * Android lets apps see media sessions.
  */
 public final class MediaBridge {
     private MediaBridge() {}
@@ -30,6 +32,9 @@ public final class MediaBridge {
     private static boolean attached;
     private static boolean wasPlaying;
     public static volatile String nowPlaying = "";
+    /** Play was asked for while the chosen app wasn't running: play as soon as its session appears. */
+    private static long pendingPlayUntil;
+    private static final String SPOTIFY = "com.spotify.music";
 
     private static final MediaSessionManager.OnActiveSessionsChangedListener sessionsChanged = list -> main.post(MediaBridge::pickController);
 
@@ -94,6 +99,7 @@ public final class MediaBridge {
         lastInfoKey = "";
         wasPlaying = false;
         nowPlaying = "";
+        pendingPlayUntil = 0;
     }
 
     public static void detach() {
@@ -106,6 +112,27 @@ public final class MediaBridge {
         });
     }
 
+    /** The music app chosen in settings. */
+    public static String chosenApp(Context c) {
+        String p = Actions.prefs(c).getString("music_package", SPOTIFY);
+        return p == null || p.isEmpty() ? SPOTIFY : p;
+    }
+
+    /** True: follow only the chosen app (the default). False: any app that offers music. */
+    public static boolean onlyChosen(Context c) {
+        return !"any".equals(Actions.prefs(c).getString("music_follow", "chosen"));
+    }
+
+    /**
+     * Whether a media session's app may be followed. Apps like Microsoft Teams, browsers or
+     * video apps also hold media sessions; they don't offer music to cars, so they're skipped.
+     */
+    static boolean followable(Context c, String pkg, java.util.Set<String> mediaApps) {
+        if (pkg.equals(c.getPackageName())) return false;
+        if (onlyChosen(c)) return pkg.equals(chosenApp(c));
+        return mediaApps.contains(pkg);
+    }
+
     /** Prefers the app that is playing; otherwise the most recently active one. */
     private static void pickController() {
         if (msm == null) return;
@@ -115,9 +142,10 @@ public final class MediaBridge {
         } catch (SecurityException e) {
             return;
         }
+        java.util.Set<String> apps = onlyChosen(app) ? java.util.Collections.emptySet() : new java.util.HashSet<>(mediaApps(app));
         MediaController best = null;
         for (MediaController mc : list) {
-            if (mc.getPackageName().equals(app.getPackageName())) continue;
+            if (!followable(app, mc.getPackageName(), apps)) continue;
             PlaybackState ps = mc.getPlaybackState();
             if (ps != null && ps.getState() == PlaybackState.STATE_PLAYING) {
                 best = mc;
@@ -136,6 +164,25 @@ public final class MediaBridge {
             AppLog.add("Music app now followed: " + current.getPackageName());
         }
         push(true);
+        playIfPending();
+    }
+
+    /** The chosen app's session appeared after we asked it to start: press play on it. */
+    private static void playIfPending() {
+        MediaController mc = current;
+        if (mc == null || pendingPlayUntil == 0) return;
+        if (android.os.SystemClock.uptimeMillis() > pendingPlayUntil) {
+            pendingPlayUntil = 0;
+            return;
+        }
+        PlaybackState ps = mc.getPlaybackState();
+        if (ps != null && ps.getState() == PlaybackState.STATE_PLAYING) {
+            pendingPlayUntil = 0;
+            return;
+        }
+        pendingPlayUntil = 0;
+        AppLog.add("Starting playback in " + mc.getPackageName());
+        mc.getTransportControls().play();
     }
 
     /** The stereo connected or switched source: send everything again. */
@@ -224,7 +271,7 @@ public final class MediaBridge {
      */
     public static boolean control(String button) {
         MediaController mc = current;
-        if (mc == null) return false;
+        if (mc == null) return app != null && onlyChosen(app) && startChosen(app, button);
         MediaController.TransportControls tc = mc.getTransportControls();
         PlaybackState ps = mc.getPlaybackState();
         boolean playing = ps != null && ps.getState() == PlaybackState.STATE_PLAYING;
@@ -257,11 +304,73 @@ public final class MediaBridge {
     }
 
 
+    /**
+     * The chosen app has no media session (it's closed): send the button straight to it, as a
+     * Bluetooth headset would. Play also opens the app if it doesn't start within a few seconds.
+     */
+    static boolean startChosen(Context c, String button) {
+        String pkg = chosenApp(c);
+        int code;
+        switch (button) {
+            case "play_pause":
+            case "play":
+                code = android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
+                break;
+            case "next":
+                code = android.view.KeyEvent.KEYCODE_MEDIA_NEXT;
+                break;
+            case "previous":
+                code = android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                break;
+            case "pause":
+                return true; // nothing is playing
+            default:
+                return false;
+        }
+        boolean play = code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
+        if (play) pendingPlayUntil = android.os.SystemClock.uptimeMillis() + 20_000;
+        boolean sent = sendMediaButton(c, pkg, code);
+        AppLog.add((sent ? "Sent " : "Couldn't send ") + button.replace('_', ' ') + " to " + pkg + " (not running)");
+        if (play) {
+            main.postDelayed(() -> {
+                if (current == null && pendingPlayUntil != 0) {
+                    AppLog.add(pkg + " didn't start; opening it");
+                    lastOpened = Actions.launch(c, pkg);
+                }
+            }, sent ? 3000 : 0);
+        }
+        return true;
+    }
+
+    /** For tests: what the last fallback launch reported. */
+    static volatile String lastOpened = "";
+
+    /** An explicit media-button broadcast to one app's receiver (null-safe; false if it has none). */
+    static boolean sendMediaButton(Context c, String pkg, int code) {
+        android.content.Intent probe = new android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).setPackage(pkg);
+        List<android.content.pm.ResolveInfo> rs = c.getPackageManager().queryBroadcastReceivers(probe, 0);
+        if (rs == null || rs.isEmpty()) return false;
+        ComponentName cn = new ComponentName(pkg, rs.get(0).activityInfo.name);
+        long t = android.os.SystemClock.uptimeMillis();
+        for (int action : new int[]{android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP}) {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).setComponent(cn)
+                    .putExtra(android.content.Intent.EXTRA_KEY_EVENT, new android.view.KeyEvent(t, t, action, code, 0));
+            try {
+                c.sendBroadcast(i);
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** What the car screen shows for the music app being followed. */
     public static final class Snapshot {
         public String pkg = "", appLabel = "", title = "", artist = "", album = "";
         public android.graphics.Bitmap art;
         public boolean playing;
+        /** The chosen app isn't running: the card shows it with a play button that starts it. */
+        public boolean closed;
         public long positionMs, durationMs;
 
         public boolean empty() {
@@ -272,7 +381,14 @@ public final class MediaBridge {
     public static Snapshot now() {
         Snapshot s = new Snapshot();
         MediaController mc = current;
-        if (mc == null) return s;
+        if (mc == null) {
+            if (app != null && onlyChosen(app)) {
+                s.pkg = chosenApp(app);
+                s.appLabel = appLabel(s.pkg);
+                s.closed = true;
+            }
+            return s;
+        }
         s.pkg = mc.getPackageName();
         s.appLabel = app == null ? s.pkg : appLabel(s.pkg);
         MediaMetadata md = mc.getMetadata();

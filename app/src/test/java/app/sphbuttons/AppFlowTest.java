@@ -192,6 +192,44 @@ public class AppFlowTest {
     }
 
     @Test
+    public void stereoBluetoothDisconnectClosesTheApp() throws Exception {
+        connectStereo();
+        org.robolectric.android.controller.ActivityController<CarActivity> car = Robolectric.buildActivity(CarActivity.class).setup().visible();
+        org.robolectric.android.controller.ActivityController<MainActivity> settings = Robolectric.buildActivity(MainActivity.class).setup();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(CarMode.active);
+
+        BluetoothDevice dev = ShadowBluetoothDevice.newInstance("00:11:22:33:44:55");
+        app.sendBroadcast(new Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED).putExtra(BluetoothDevice.EXTRA_DEVICE, dev));
+        waitFor("car mode off at once", () -> !CarMode.active);
+        waitFor("car screen closed", () -> car.get().isFinishing());
+        waitFor("settings closed", () -> settings.get().isFinishing());
+        waitFor("session ended", () -> !Hub.connected());
+        assertTrue(AppLog.recent(50).contains("Closing the app: stereo's Bluetooth disconnected"));
+    }
+
+    @Test
+    public void otherBluetoothDevicesDisconnectingChangeNothing() throws Exception {
+        connectStereo();
+        BluetoothDevice buds = ShadowBluetoothDevice.newInstance("AA:BB:CC:DD:EE:FF");
+        app.sendBroadcast(new Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED).putExtra(BluetoothDevice.EXTRA_DEVICE, buds));
+        shadowOf(Looper.getMainLooper()).idle();
+        Thread.sleep(200);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(CarMode.active);
+        assertTrue(Hub.connected());
+    }
+
+    @Test
+    public void closingOnDisconnectCanBeTurnedOff() throws Exception {
+        Actions.prefs(app).edit().putBoolean("quit_on_disconnect", false).apply();
+        connectStereo();
+        app.sendBroadcast(new Intent(BluetoothAdapter.ACTION_STATE_CHANGED).putExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.STATE_TURNING_OFF));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("old behavior: a minute's grace", CarMode.active);
+    }
+
+    @Test
     public void stereoConnectsAndIsRemembered() throws Exception {
         connectStereo();
         assertEquals("00:11:22:33:44:55", Actions.prefs(app).getString("stereo_address", ""));

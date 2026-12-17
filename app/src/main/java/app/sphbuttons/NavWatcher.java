@@ -40,14 +40,75 @@ public final class NavWatcher {
         String t = cs(n.extras.getCharSequence(Notification.EXTRA_TITLE));
         String x = cs(n.extras.getCharSequence(Notification.EXTRA_TEXT));
         if (x.isEmpty()) x = cs(n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
-        if (t.isEmpty() && x.isEmpty()) return;
+        // Android 16 "live updates" carry a short status chip text, e.g. "300 m".
+        String chip = cs(n.extras.getCharSequence("android.shortCriticalText"));
+        if (t.isEmpty() && !chip.isEmpty()) t = chip;
+        Bitmap icon = largeIcon(c, n);
+        if (t.isEmpty() && x.isEmpty()) {
+            // Some navigation apps draw their notification with a custom layout and leave the
+            // standard fields empty: read the texts (and the arrow) out of that layout instead.
+            java.util.List<String> texts = new java.util.ArrayList<>();
+            Bitmap[] arrow = {null};
+            readLayout(c, n, texts, arrow);
+            if (texts.isEmpty()) {
+                logOnce(sbn.getPackageName(), "Navigation notification from " + sbn.getPackageName() + " has no readable text");
+                return;
+            }
+            t = texts.get(0);
+            x = texts.size() > 1 ? texts.get(1) : "";
+            if (icon == null) icon = arrow[0];
+        }
+        boolean newStreet = !x.equals(text) || !sbn.getPackageName().equals(app) || title.isEmpty() && text.isEmpty();
         title = t;
         text = x;
         subText = cs(n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
-        turnIcon = largeIcon(c, n);
+        turnIcon = icon;
         app = sbn.getPackageName();
         key = sbn.getKey();
+        if (newStreet) AppLog.add("Navigation (" + app + "): " + t + (x.isEmpty() ? "" : " | " + x));
         AppLog.notifyWatchers();
+    }
+
+    private static String lastLogged = "";
+
+    private static void logOnce(String what, String line) {
+        if (what.equals(lastLogged)) return;
+        lastLogged = what;
+        AppLog.add(line);
+    }
+
+    /** Collects the texts and the first picture of a notification's custom layout. */
+    static void readLayout(Context c, Notification n, java.util.List<String> texts, Bitmap[] picture) {
+        @SuppressWarnings("deprecation")
+        android.widget.RemoteViews rv = n.bigContentView != null ? n.bigContentView : n.contentView;
+        if (rv == null) return;
+        try {
+            android.widget.FrameLayout parent = new android.widget.FrameLayout(c);
+            android.view.View v = rv.apply(c, parent);
+            collect(v, texts, picture);
+        } catch (RuntimeException e) {
+            logOnce("layout-error", "Couldn't read the navigation notification's layout: " + e.getMessage());
+        }
+    }
+
+    private static void collect(android.view.View v, java.util.List<String> texts, Bitmap[] picture) {
+        if (v.getVisibility() != android.view.View.VISIBLE) return;
+        if (v instanceof android.widget.TextView) {
+            String t = cs(((android.widget.TextView) v).getText());
+            if (!t.isEmpty() && !texts.contains(t)) texts.add(t);
+        } else if (v instanceof android.widget.ImageView && picture[0] == null) {
+            android.graphics.drawable.Drawable d = ((android.widget.ImageView) v).getDrawable();
+            if (d != null && d.getIntrinsicWidth() > 0 && d.getIntrinsicHeight() > 0) {
+                Bitmap b = Bitmap.createBitmap(d.getIntrinsicWidth(), d.getIntrinsicHeight(), Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas canvas = new android.graphics.Canvas(b);
+                d.setBounds(0, 0, b.getWidth(), b.getHeight());
+                d.draw(canvas);
+                picture[0] = b;
+            }
+        } else if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collect(g.getChildAt(i), texts, picture);
+        }
     }
 
     public static void onRemoved(StatusBarNotification sbn) {
@@ -56,6 +117,7 @@ public final class NavWatcher {
     }
 
     public static void clear() {
+        if (!title.isEmpty() || !text.isEmpty()) AppLog.add("Navigation ended");
         title = "";
         text = "";
         subText = "";

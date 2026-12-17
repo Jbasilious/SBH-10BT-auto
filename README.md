@@ -3,14 +3,19 @@
 An Android app that talks to a Pioneer SPH-10BT stereo in place of Smart Sync, built to work with
 whatever apps you already use:
 
-- The stereo's buttons (Navi, Music, Phone, Voice, Messages, Back, App, the knob) open the apps you choose.
-- Any music or podcast app: the stereo's media buttons control it, and the stereo can show its song details.
+- The stereo's buttons (Navi, Music, Phone, Voice, Messages, Back, App) open the apps you choose.
+- Your music app (Spotify unless changed): the stereo's media buttons control it, play starts it when it's
+  closed, and the stereo can show its song details. Other apps with media sessions (Teams, browsers) are ignored.
 - Any texting or chat app: new messages alert the stereo and can be read aloud through the car speakers.
 - Google Assistant with the phone's microphone by default (stereo microphone optional).
 - Connects automatically when the phone's Bluetooth connects to the stereo.
 - A car screen in the spirit of Android Auto: navigation, now playing and messages at a glance, a rail of
   large buttons, voice replies through each messaging app's own reply action, favorite contacts, and
-  your chosen car apps. A slim car bar stays on top of other apps (Maps, Spotify) while you drive.
+  your chosen car apps. Apps open beside it in split screen, as in Android Auto, and it shrinks to a compact
+  dock (next turn, now playing, newest message, mic) when it has only part of the screen. Over apps that
+  can't split, a car bar stays on the screen edge and folds into a small tab.
+- When the stereo's Bluetooth disconnects, the app closes its screens at once, and comes back by itself
+  the next time the stereo connects.
 
 Personal, unofficial project. Not affiliated with Pioneer. Contains no Pioneer code; the protocol notes
 in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility with a stereo I own.
@@ -34,6 +39,14 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
   moving (no shortened lists, hidden text or disabled buttons), even though the stereo reports the
   parking brake.
 - **Phone microphone by default.** The stereo has no microphone connected; the stereo mic is an option.
+- **Split screen, not embedding.** Android doesn't let an ordinary app show another app's screen inside
+  its own (Android Auto can because it's part of the system). The closest a normal app gets is split
+  screen: the car screen on one side, Maps or Spotify on the other. Android decides the sizes it offers
+  (50:50 and 70:30, and reportedly 90:10 on Android 16 and One UI 8); the car screen adapts to each.
+- **Spotify only by default.** Following "whichever app has a media session" picked up Microsoft Teams;
+  the car screen follows the chosen music app, with "any music app" as an option.
+- **Knob support stays hidden** unless the stereo ever sends a knob event: it is part of Pioneer's shared
+  protocol for models that have one, and the SPH-10BT has none.
 - **Jetpack Compose with Material 3 Expressive** for every screen, with the phone's wallpaper colors.
   The car screen and car bar are always dark.
 

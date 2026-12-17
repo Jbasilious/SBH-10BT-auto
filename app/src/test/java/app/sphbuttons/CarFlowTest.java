@@ -110,6 +110,73 @@ public class CarFlowTest {
     }
 
     @Test
+    public void navigationWithACustomLayoutIsStillRead() {
+        // Some navigation apps draw their own notification layout and leave title and text empty.
+        android.widget.RemoteViews rv = new android.widget.RemoteViews(app.getPackageName(), android.R.layout.two_line_list_item);
+        rv.setTextViewText(android.R.id.text1, "500 ft");
+        rv.setTextViewText(android.R.id.text2, "Keep left onto Main St");
+        Notification n = new Notification.Builder(app, "c")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setCategory(Notification.CATEGORY_NAVIGATION)
+                .setOngoing(true)
+                .setCustomContentView(rv)
+                .build();
+        StatusBarNotification sbn = new StatusBarNotification(TestData.MAPS, TestData.MAPS, 6, null,
+                Process.myUid(), 0, 0, n, Process.myUserHandle(), System.currentTimeMillis());
+        NavWatcher.onPosted(app, sbn);
+        assertTrue(AppLog.recent(50), NavWatcher.active());
+        assertEquals("500 ft", NavWatcher.title);
+        assertEquals("Keep left onto Main St", NavWatcher.text);
+        assertTrue(AppLog.recent(50).contains("Navigation (" + TestData.MAPS + "): 500 ft | Keep left onto Main St"));
+    }
+
+    @Test
+    public void appsOpenBesideTheCarScreen() {
+        ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class).setup().visible();
+        shadowOf(Looper.getMainLooper()).idle();
+        while (shadowOf(app).getNextStartedActivity() != null) { }
+        Actions.perform(app, "open_nav_app");
+        Intent i = shadowOf(app).getNextStartedActivity();
+        assertEquals(TestData.MAPS, i.getComponent().getPackageName());
+        assertTrue("split screen beside the car screen", (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+
+        Actions.prefs(app).edit().putBoolean("car_split", false).apply();
+        Actions.perform(app, "open_nav_app");
+        i = shadowOf(app).getNextStartedActivity();
+        assertFalse("turned off: full screen", (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+
+        // without the car screen in front, apps open normally
+        Actions.prefs(app).edit().putBoolean("car_split", true).apply();
+        c.pause().stop();
+        Actions.perform(app, "open_nav_app");
+        i = shadowOf(app).getNextStartedActivity();
+        assertFalse((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+    }
+
+    @Test
+    public void carBarOpensTheCarScreenBesideTheCurrentApp() {
+        CarActivity.open(app, CarActivity.PHONE, true);
+        Intent i = shadowOf(app).getNextStartedActivity();
+        assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
+        assertTrue((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+    }
+
+    @Test
+    public void stereoConnectOpensTheMapBesideTheCarScreen() {
+        CarActivity.openOnConnect(app);
+        Intent open = shadowOf(app).getNextStartedActivity();
+        assertTrue(open.getBooleanExtra(CarActivity.EXTRA_MAP, false));
+        ActivityController<CarActivity> c = Robolectric.buildActivity(CarActivity.class, open).setup().visible();
+        while (shadowOf(app).getNextStartedActivity() != null) { }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+        Intent i = shadowOf(app).getNextStartedActivity();
+        assertNotNull("the navigation app opened", i);
+        assertEquals(TestData.MAPS, i.getComponent().getPackageName());
+        assertTrue((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0);
+        c.pause().stop().destroy();
+    }
+
+    @Test
     public void carBarShowsOverOtherAppsOnly() {
         ShadowSettings.setCanDrawOverlays(true);
         CarMode.start(app, false, "test");
