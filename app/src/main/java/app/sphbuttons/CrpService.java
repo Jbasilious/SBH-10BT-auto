@@ -47,6 +47,11 @@ public class CrpService extends Service {
     private static final String CHANNEL = "status";
 
     public static volatile boolean running;
+    /** "Test stereo over Wi-Fi": on only until the service stops; never saved. */
+    static volatile boolean testServerOn;
+    static final int TEST_PORT = 12399; // the port Smart Sync uses for the same purpose
+    static final String ACTION_TEST_SERVER = "app.sphbuttons.TEST_SERVER";
+    static final String EXTRA_ON = "on";
     /** The listening socket, for tests. */
     static volatile BluetoothServerSocket listening;
     /** Settings for new sessions (tests shorten the timings). */
@@ -59,6 +64,8 @@ public class CrpService extends Service {
     private volatile BluetoothServerSocket server;
     private volatile BluetoothSocket socket;
     private volatile CrpSession session;
+    private Thread testThread;
+    private volatile java.net.ServerSocket testServer;
 
     public static void start(Context c) {
         c.startForegroundService(new Intent(c, CrpService.class));
@@ -130,6 +137,10 @@ public class CrpService extends Service {
             nudgeAsync(addr);
         } else if (ACTION_STEREO_SEEN.equals(action)) {
             scheduleAutoNudge(intent.getStringExtra(EXTRA_ADDRESS));
+        } else if (ACTION_TEST_SERVER.equals(action)) {
+            testServerOn = intent.getBooleanExtra(EXTRA_ON, false);
+            if (testServerOn) startTestServer();
+            else stopTestServer();
         }
         return START_STICKY;
     }
@@ -146,6 +157,8 @@ public class CrpService extends Service {
         closeQuietly();
         if (acceptThread != null) acceptThread.interrupt();
         acceptThread = null;
+        testServerOn = false;
+        stopTestServer();
         Hub.session = null;
         AppLog.state = "Not running";
         AppLog.notifyWatchers();
@@ -229,6 +242,12 @@ public class CrpService extends Service {
                 }
                 setState("Waiting for the stereo to connect");
                 BluetoothSocket s = server.accept();
+                CrpSession testing = session;
+                if (testing != null) {
+                    AppLog.add("Real stereo connected: ending the test session");
+                    testing.close();
+                    for (int i = 0; i < 50 && session != null; i++) Thread.sleep(20);
+                }
                 socket = s;
                 BluetoothDevice dev = s.getRemoteDevice();
                 Actions.prefs(this).edit().putString("stereo_address", dev.getAddress()).apply();
@@ -252,7 +271,22 @@ public class CrpService extends Service {
 
     private void runSession(BluetoothSocket s) throws InterruptedException {
         try {
-            CrpSession cs = new CrpSession(s.getInputStream(), s.getOutputStream(), new CrpSession.Listener() {
+            runSession(s.getInputStream(), s.getOutputStream(), s);
+        } catch (IOException e) {
+            AppLog.add("Session could not start: " + e.getMessage());
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        } finally {
+            socket = null;
+        }
+    }
+
+    /** One session over any connection: Bluetooth from the stereo, or Wi-Fi from the test simulator. */
+    private void runSession(java.io.InputStream in, java.io.OutputStream out, java.io.Closeable conn) throws InterruptedException {
+        try {
+            CrpSession cs = new CrpSession(in, out, new CrpSession.Listener() {
                 @Override
                 public void onLog(String line) {
                     AppLog.add(line);
@@ -310,11 +344,59 @@ public class CrpService extends Service {
             session = null;
             if (wasStarted) CarMode.onStereoDisconnected(this);
             try {
-                s.close();
+                conn.close();
             } catch (IOException ignored) {
             }
-            socket = null;
             AppLog.notifyWatchers();
+        }
+    }
+
+    // ------------------------------------------------------------------ test stereo over Wi-Fi
+
+    private synchronized void startTestServer() {
+        if (testThread != null) return;
+        testThread = new Thread(this::testLoop, "crp-test-server");
+        testThread.start();
+    }
+
+    private synchronized void stopTestServer() {
+        java.net.ServerSocket ss = testServer;
+        if (ss != null) try {
+            ss.close();
+        } catch (IOException ignored) {
+        }
+        testThread = null;
+    }
+
+    /** Accepts the PC simulator over Wi-Fi and runs the same session code as a real stereo. */
+    private void testLoop() {
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(TEST_PORT)) {
+            testServer = ss;
+            AppLog.add("Test stereo: listening on Wi-Fi port " + TEST_PORT);
+            while (testServerOn && !stopping) {
+                java.net.Socket sock = ss.accept();
+                if (session != null) {
+                    AppLog.add("Test stereo refused: a stereo is already connected");
+                    sock.close();
+                    continue;
+                }
+                sock.setTcpNoDelay(true);
+                AppLog.info.setLength(0);
+                AppLog.add("Test stereo connected from " + sock.getInetAddress().getHostAddress());
+                try {
+                    runSession(sock.getInputStream(), sock.getOutputStream(), sock);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        } catch (IOException e) {
+            if (testServerOn && !stopping) AppLog.add("Test stereo listener stopped: " + e.getMessage());
+        } finally {
+            testServer = null;
+            synchronized (this) {
+                if (testThread == Thread.currentThread()) testThread = null;
+            }
+            AppLog.add("Test stereo: stopped listening");
         }
     }
 

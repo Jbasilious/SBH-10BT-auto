@@ -25,21 +25,52 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
 - Icons are from Google's Material icons (Apache License 2.0, see `docs/MATERIAL-ICONS-LICENSE.txt`).
 - `docs/PROTOCOL.md`: what is known about the protocol.
 
+## Testing at home with the PC stereo simulator
+
+`tools/stereo_sim.py` pretends to be the SPH-10BT over Wi-Fi (Python 3, nothing to install).
+
+1. On the phone: SPH Buttons > Testing > turn on **Test stereo over Wi-Fi**. It shows the command to run.
+2. On a PC on the same Wi-Fi: `python stereo_sim.py <phone's address>`
+3. Type `help`. For example `navi`, `music hold`, `knob right 2`, `source app`, `next`, `mail hold`.
+   The phone's replies (song details, message alerts, source switches) are printed.
+4. Turn the switch off afterwards. It also turns off when the app stops, and a real stereo connecting
+   takes over from the simulator.
+
 ## Build and test
 
 ```
 # protocol code against a simulated stereo (plain Java, no Android needed)
+# (the app tests below also fuzz the protocol code and run tools/stereo_sim.py over a real socket)
 javac -d build/test app/src/main/java/app/sphbuttons/crp/*.java test/SimulatedStereoTest.java
 java -cp build/test SimulatedStereoTest
 
 # the whole app against a simulated stereo over simulated Bluetooth (Robolectric), on Android 17
-gradle testDebugUnitTest
+./gradlew testDebugUnitTest
 # ... on Android 8, 9, 11, 12, 13, 15, 16 and 17
-gradle testDebugUnitTest -Psdks=26,28,30,31,33,35,36,37
+./gradlew testDebugUnitTest -Psdks=26,28,30,31,33,35,36,37
 # ... on Android 14 (needs the older Robolectric)
-gradle testDebugUnitTest -Psdks=34 -ProbolectricVersion=4.14.1
+./gradlew testDebugUnitTest -Psdks=34 -ProbolectricVersion=4.14.1
 
-gradle assembleDebug   # needs the Android SDK (platform 34); APK in app/build/outputs/apk/debug/
+./gradlew assembleRelease   # needs the Android SDK (platform 34); APK in app/build/outputs/apk/release/
+```
+
+The Gradle wrapper (`./gradlew`, or `gradlew.bat` on Windows) downloads the right Gradle by itself.
+
+## Signing
+
+Release builds are signed with a key kept outside the repository, in a folder next to it:
+
+```
+sph-buttons/                 this repository
+sph-buttons-signing/         never committed; keep a backup
+    sph-buttons-release.jks
+    keystore.properties
+```
+
+Every update must be signed with the same key, or Android refuses to install it over the old version.
+For GitHub Actions, add repository secrets `SPH_KEYSTORE_BASE64` (the .jks file, base64-encoded),
+`SPH_KEYSTORE_PASSWORD`, `SPH_KEY_ALIAS` and `SPH_KEY_PASSWORD`; each push then builds a signed APK,
+and pushing a tag such as `v0.5` publishes it on the Releases page.
 ```
 
 All tests use a stereo simulated from Smart Sync's code, so they show the app follows Smart Sync's

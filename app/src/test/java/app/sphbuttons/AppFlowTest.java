@@ -132,6 +132,44 @@ public class AppFlowTest {
     }
 
     @Test
+    public void testStereoOverWifiRunsTheSameSession() throws Exception {
+        service = Robolectric.buildService(CrpService.class).create().startCommand(0, 1);
+        Intent on = new Intent(app, CrpService.class).setAction(CrpService.ACTION_TEST_SERVER).putExtra(CrpService.EXTRA_ON, true);
+        service.withIntent(on).startCommand(0, 2);
+        java.net.Socket sock = null;
+        long until = System.currentTimeMillis() + 10_000;
+        while (sock == null && System.currentTimeMillis() < until) {
+            try {
+                sock = new java.net.Socket("127.0.0.1", CrpService.TEST_PORT);
+            } catch (java.io.IOException notYet) {
+                Thread.sleep(50);
+            }
+        }
+        assertNotNull("listening on the test port", sock);
+        stereo = new FakeStereo(sock.getInputStream(), sock.getOutputStream());
+        Thread t = new Thread(stereo, "wifi-stereo");
+        t.setDaemon(true);
+        t.start();
+        waitFor("session over Wi-Fi", () -> stereo.sessionStarted && Hub.connected());
+        drainActivities();
+        stereo.press(1, false); // Music
+        Intent i = nextActivity();
+        assertEquals(SPOTIFY, i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage());
+
+        // turning it off stops the listener
+        Intent off = new Intent(app, CrpService.class).setAction(CrpService.ACTION_TEST_SERVER).putExtra(CrpService.EXTRA_ON, false);
+        service.withIntent(off).startCommand(0, 3);
+        sock.close();
+        waitFor("listener closed", () -> {
+            try (java.net.Socket probe = new java.net.Socket("127.0.0.1", CrpService.TEST_PORT)) {
+                return false;
+            } catch (java.io.IOException refused) {
+                return true;
+            }
+        });
+    }
+
+    @Test
     public void stereoConnectOpensCarScreen() throws Exception {
         CarMode.active = false;
         connectStereo();
@@ -174,7 +212,8 @@ public class AppFlowTest {
         i = nextActivity();
         assertEquals(Intent.ACTION_VOICE_COMMAND, i.getAction());
         assertEquals(GOOGLE, i.getPackage());
-        assertTrue(AppLog.lastAction, AppLog.lastAction.contains("phone mic"));
+        // the action text is written just after the app opens, on the stereo's thread
+        waitFor("voice action logged", () -> AppLog.lastAction.contains("phone mic"));
     }
 
     @Test

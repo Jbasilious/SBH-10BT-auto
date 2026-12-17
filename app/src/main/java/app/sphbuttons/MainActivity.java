@@ -49,7 +49,7 @@ import app.sphbuttons.crp.CrpSession;
 public class MainActivity extends Activity implements AppLog.Watcher {
     private static final String SMART_SYNC = "jp.pioneer.carsync";
 
-    private TextView state, lastButton, lastAction, nowPlaying, latestMessage, source, info, log;
+    private TextView state, lastButton, lastAction, nowPlaying, latestMessage, source, info, log, testInfo;
     private Button startStop, bluetoothStep, listenerStep, restrictedStep, overlayStep, batteryStep, smartSyncStep;
     private LinearLayout root, sourceRow;
     private String shownSources = "";
@@ -144,6 +144,27 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         note("Sent by the stereo while its source is App.");
         for (String name : MEDIA) mappingRow(name);
 
+        heading("Testing");
+        note("For testing at home with the PC stereo simulator (tools/stereo_sim.py). Turn it off when you're done: while it's on, anyone on your Wi-Fi network could press the app's buttons.");
+        CheckBox test = new CheckBox(this);
+        test.setText("Test stereo over Wi-Fi");
+        test.setChecked(CrpService.testServerOn);
+        root.addView(test);
+        testInfo = text(14, true);
+        test.setOnCheckedChangeListener((v, on) -> {
+            if (on && !hasBluetoothPermission()) {
+                askPermissions();
+                v.setChecked(false);
+                return;
+            }
+            Intent i = new Intent(this, CrpService.class);
+            i.setAction(CrpService.ACTION_TEST_SERVER);
+            i.putExtra(CrpService.EXTRA_ON, on);
+            startForegroundService(i);
+            CrpService.testServerOn = on;
+            onChanged();
+        });
+
         heading("Log");
         row = row();
         button(row, "Save log to Downloads", v -> saveLog());
@@ -200,6 +221,11 @@ public class MainActivity extends Activity implements AppLog.Watcher {
                 ? "Source: " + CrpSession.sourceName(s.currentSource()) : "Not connected");
         updateSourceButtons(s);
         updateSetup();
+        if (testInfo != null) {
+            String ip = wifiAddress();
+            testInfo.setText(!CrpService.testServerOn ? ""
+                    : "On the PC run:  python stereo_sim.py " + (ip == null ? "<phone's Wi-Fi address>" : ip));
+        }
     }
 
     // ------------------------------------------------------------------ setup checklist
@@ -215,6 +241,22 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         boolean ss = installed(SMART_SYNC);
         smartSyncStep.setVisibility(ss ? View.VISIBLE : View.GONE);
         smartSyncStep.setText("\u26A0 Smart Sync is installed. Tap to disable or force stop it, or it may answer the stereo instead of this app.");
+    }
+
+    /** The phone's IPv4 address on Wi-Fi, for the simulator to connect to. */
+    private String wifiAddress() {
+        try {
+            android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+            android.net.LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
+            if (lp == null) return null;
+            for (android.net.LinkAddress a : lp.getLinkAddresses()) {
+                if (a.getAddress() instanceof java.net.Inet4Address && !a.getAddress().isLoopbackAddress()) {
+                    return a.getAddress().getHostAddress();
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
     }
 
     private static String mark(boolean done) {
