@@ -44,6 +44,7 @@ public class CarFlowTest {
 
     @Before
     public void setUp() throws Exception {
+        TestReset.all();
         app = RuntimeEnvironment.getApplication();
         AppLog.init(app);
         MediaBridge.reset();
@@ -291,7 +292,8 @@ public class CarFlowTest {
         Messages.onPosted(app, TestData.message(app, TestData.WHATSAPP, "Alex", "hello??", 13));
         assertEquals("only once per person per drive", 1, replies(text));
 
-        // a group chat never gets an auto-reply
+        // a group chat never gets an auto-reply (chat-style notifications with people exist from Android 9)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
         Notification groupMsg = new Notification.Builder(app, "c")
                 .setSmallIcon(android.R.drawable.sym_def_app_icon)
                 .setCategory(Notification.CATEGORY_MESSAGE)
@@ -304,6 +306,7 @@ public class CarFlowTest {
         Messages.onPosted(app, new StatusBarNotification(TestData.WHATSAPP, TestData.WHATSAPP, 15, null,
                 Process.myUid(), 0, 0, groupMsg, Process.myUserHandle(), System.currentTimeMillis()));
         assertEquals(1, replies(text));
+        }
 
         // a new drive: Alex can get one again
         CarMode.stop(app);
@@ -314,6 +317,7 @@ public class CarFlowTest {
 
     @Test
     public void ownReplyEchoedByTheAppIsNotANewMessage() {
+        org.junit.Assume.assumeTrue("chat-style notifications with people exist from Android 9", android.os.Build.VERSION.SDK_INT >= 28);
         Notification echo = new Notification.Builder(app, "c")
                 .setSmallIcon(android.R.drawable.sym_def_app_icon)
                 .setCategory(Notification.CATEGORY_MESSAGE)

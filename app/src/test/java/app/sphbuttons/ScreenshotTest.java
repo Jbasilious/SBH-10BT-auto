@@ -1,5 +1,6 @@
 package app.sphbuttons;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -11,6 +12,11 @@ import org.robolectric.annotation.GraphicsMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 37, qualifiers = "w411dp-h891dp-night-xxhdpi")
 public class ScreenshotTest {
+    @Before
+    public void resetState() {
+        TestReset.all();
+    }
+
     @Test
     public void appIcon() throws Exception {
         android.content.Context c = org.robolectric.RuntimeEnvironment.getApplication();

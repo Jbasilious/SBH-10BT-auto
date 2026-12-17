@@ -79,6 +79,11 @@ public final class AppLog {
         });
     }
 
+    /** For tests: forget screens registered by earlier tests. */
+    static void clearWatchers() {
+        watchers.clear();
+    }
+
     public static void watch(Watcher w) {
         watchers.add(w);
     }

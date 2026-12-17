@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNotNull;
 
 import android.os.Build;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -12,6 +13,11 @@ import org.robolectric.RobolectricTestRunner;
 
 @RunWith(RobolectricTestRunner.class)
 public class SmokeTest {
+    @Before
+    public void resetState() {
+        TestReset.all();
+    }
+
     @Test
     public void activityStarts() {
         assertNotNull(Robolectric.buildActivity(MainActivity.class).setup().get());

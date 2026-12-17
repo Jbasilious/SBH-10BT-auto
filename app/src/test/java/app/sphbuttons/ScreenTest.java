@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -29,6 +30,11 @@ import app.sphbuttons.crp.Buttons;
 @RunWith(RobolectricTestRunner.class)
 
 public class ScreenTest {
+    @Before
+    public void resetState() {
+        TestReset.all();
+    }
+
     private static void collect(View v, List<Button> out) {
         if (v instanceof Button) out.add((Button) v);
         if (v instanceof ViewGroup) {

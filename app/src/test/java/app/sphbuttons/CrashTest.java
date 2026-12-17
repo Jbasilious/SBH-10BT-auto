@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -14,6 +15,11 @@ import org.robolectric.RuntimeEnvironment;
 
 @RunWith(RobolectricTestRunner.class)
 public class CrashTest {
+    @Before
+    public void resetState() {
+        TestReset.all();
+    }
+
     @Test
     public void crashIsRecordedAndPassedOn() {
         Application app = RuntimeEnvironment.getApplication();

@@ -25,6 +25,7 @@ public class CarScreenshotTest {
 
     @Before
     public void setUp() throws Exception {
+        TestReset.all();
         app = RuntimeEnvironment.getApplication();
         AppLog.init(app);
         MediaBridge.reset();

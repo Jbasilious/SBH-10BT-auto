@@ -58,6 +58,7 @@ public class AppFlowTest {
 
     @Before
     public void setUp() throws Exception {
+        TestReset.all();
         app = RuntimeEnvironment.getApplication();
         shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS);
         ShadowPackageManager spm = shadowOf(app.getPackageManager());
