@@ -130,6 +130,8 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         check("message_alert", true, "Show new messages on the stereo");
         check("read_messages", false, "Read new messages aloud automatically");
         check("reading_source", true, "Switch the stereo to its speech source while reading");
+        check("auto_reply", false, "Auto-reply while driving (once per person per drive, never to group chats)");
+        field("Auto-reply text (blank for: \u201C" + AutoReply.DEFAULT_TEXT + "\u201D)", "auto_reply_text", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         note("Works with texting and chat apps (Messages, WhatsApp, Telegram, Signal, Messenger and others). Long-press the messages button to hear the latest one.");
 
         heading("Connection");

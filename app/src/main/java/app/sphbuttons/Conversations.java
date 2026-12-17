@@ -76,7 +76,7 @@ public final class Conversations {
         list.clear();
     }
 
-    static void add(String pkg, String appLabel, String from, String text, Notification n) {
+    static Conversation add(String pkg, String appLabel, String from, String text, Notification n) {
         Notification.Action reply = findReply(n);
         Notification.Action read = findMarkRead(n);
         String key = pkg + "|" + from;
@@ -93,6 +93,7 @@ public final class Conversations {
             while (list.size() > KEEP) list.remove(list.size() - 1);
         }
         AppLog.notifyWatchers();
+        return c;
     }
 
     /** The reply action: the app's own, or the one it gives smartwatches (WhatsApp does this). */
@@ -131,6 +132,11 @@ public final class Conversations {
 
     /** Sends a reply through the messaging app's own reply action. */
     public static boolean reply(Context ctx, Conversation c, String text) {
+        return reply(ctx, c, text, true);
+    }
+
+    /** markRead=false for automatic replies: the driver hasn't seen the message yet. */
+    static boolean reply(Context ctx, Conversation c, String text, boolean markRead) {
         if (c == null || c.reply == null || text == null || text.trim().isEmpty()) return false;
         try {
             Intent fill = new Intent();
@@ -138,7 +144,7 @@ public final class Conversations {
             for (RemoteInput r : c.reply.getRemoteInputs()) results.putCharSequence(r.getResultKey(), text.trim());
             RemoteInput.addResultsToIntent(c.reply.getRemoteInputs(), fill, results);
             c.reply.actionIntent.send(ctx, 0, fill);
-            c.unread = false;
+            if (markRead) c.unread = false;
             AppLog.add("Replied to " + c.from + " in " + c.appLabel);
             AppLog.notifyWatchers();
             return true;

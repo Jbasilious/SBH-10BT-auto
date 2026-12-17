@@ -58,7 +58,8 @@
     <application
         android:name=".App"
         android:allowBackup="false"
-        android:icon="@android:drawable/stat_sys_data_bluetooth"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="SPH Buttons"
         android:theme="@android:style/Theme.DeviceDefault">
 

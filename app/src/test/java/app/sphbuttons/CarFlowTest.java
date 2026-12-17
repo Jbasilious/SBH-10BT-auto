@@ -264,6 +264,68 @@ public class CarFlowTest {
         assertFalse(a.confirmShowing());
     }
 
+    private int replies(String text) {
+        int n = 0;
+        for (Intent b : shadowOf(app).getBroadcastIntents()) {
+            if (!TestData.REPLY_ACTION.equals(b.getAction())) continue;
+            Bundle r = RemoteInput.getResultsFromIntent(b);
+            if (r != null && text.contentEquals(r.getCharSequence("reply_text"))) n++;
+        }
+        return n;
+    }
+
+    @Test
+    public void autoReplyOncePerPersonPerDriveAndNeverToGroups() {
+        Actions.prefs(app).edit().putBoolean("auto_reply", true).apply();
+        String text = AutoReply.DEFAULT_TEXT;
+
+        // not driving: nothing
+        Messages.onPosted(app, TestData.message(app, TestData.WHATSAPP, "Alex", "hi", 11));
+        assertEquals(0, replies(text));
+
+        CarMode.start(app, false, "test");
+        Messages.onPosted(app, TestData.message(app, TestData.WHATSAPP, "Alex", "are you coming?", 12));
+        assertEquals(1, replies(text));
+        assertTrue("still unread for the driver", Conversations.find(TestData.WHATSAPP + "|Alex").unread);
+
+        Messages.onPosted(app, TestData.message(app, TestData.WHATSAPP, "Alex", "hello??", 13));
+        assertEquals("only once per person per drive", 1, replies(text));
+
+        // a group chat never gets an auto-reply
+        Notification groupMsg = new Notification.Builder(app, "c")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setStyle(new Notification.MessagingStyle(new android.app.Person.Builder().setName("Me").build())
+                        .setConversationTitle("Weekend trip")
+                        .setGroupConversation(true)
+                        .addMessage("Who's driving?", System.currentTimeMillis(), new android.app.Person.Builder().setName("Sam").build()))
+                .addAction(TestData.message(app, TestData.WHATSAPP, "x", "x", 14).getNotification().actions[0])
+                .build();
+        Messages.onPosted(app, new StatusBarNotification(TestData.WHATSAPP, TestData.WHATSAPP, 15, null,
+                Process.myUid(), 0, 0, groupMsg, Process.myUserHandle(), System.currentTimeMillis()));
+        assertEquals(1, replies(text));
+
+        // a new drive: Alex can get one again
+        CarMode.stop(app);
+        CarMode.start(app, false, "test");
+        Messages.onPosted(app, TestData.message(app, TestData.WHATSAPP, "Alex", "still there?", 16));
+        assertEquals(2, replies(text));
+    }
+
+    @Test
+    public void ownReplyEchoedByTheAppIsNotANewMessage() {
+        Notification echo = new Notification.Builder(app, "c")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setStyle(new Notification.MessagingStyle(new android.app.Person.Builder().setName("Me").build())
+                        .addMessage("On my way", System.currentTimeMillis() - 1000, new android.app.Person.Builder().setName("Alex").build())
+                        .addMessage("Be there in five", System.currentTimeMillis(), (android.app.Person) null))
+                .build();
+        Messages.onPosted(app, new StatusBarNotification(TestData.WHATSAPP, TestData.WHATSAPP, 21, null,
+                Process.myUid(), 0, 0, echo, Process.myUserHandle(), System.currentTimeMillis()));
+        assertTrue(Conversations.recent().isEmpty());
+    }
+
     @Test
     public void openingAConversationUsesTheNarrowestBackgroundStartMode() throws Exception {
         if (android.os.Build.VERSION.SDK_INT >= 36) {

@@ -21,7 +21,10 @@ public final class CarMode {
     public static void start(Context c, boolean openScreen, String reason) {
         appContext = c.getApplicationContext();
         main.removeCallbacks(stopLater);
-        if (!active) AppLog.add("Car mode on (" + reason + ")");
+        if (!active) {
+            AppLog.add("Car mode on (" + reason + ")");
+            AutoReply.reset();
+        }
         active = true;
         if (openScreen) CarActivity.open(c, null);
         main.post(() -> CarBar.update(appContext));
@@ -32,6 +35,7 @@ public final class CarMode {
         appContext = c.getApplicationContext();
         main.removeCallbacks(stopLater);
         if (active) AppLog.add("Car mode off");
+        AutoReply.reset();
         active = false;
         main.post(() -> {
             CarBar.update(appContext);

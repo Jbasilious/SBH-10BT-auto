@@ -65,8 +65,9 @@ public final class Messages {
 
         String[] fromText = extract(n);
         String from = fromText[0], text = fromText[1];
+        boolean group = "group".equals(fromText[2]);
         if (text.isEmpty()) return;
-        Conversations.add(sbn.getPackageName(), appLabel(c, sbn.getPackageName()), from, text, n);
+        Conversations.Conversation conv = Conversations.add(sbn.getPackageName(), appLabel(c, sbn.getPackageName()), from, text, n);
         String key = sbn.getPackageName() + "|" + from + "|" + text;
         long now = System.currentTimeMillis();
         synchronized (seen) {
@@ -80,6 +81,7 @@ public final class Messages {
         AppLog.add("New message from " + (from.isEmpty() ? "?" : from) + " (" + latestApp + ")");
         AppLog.notifyWatchers();
 
+        AutoReply.maybe(c, conv, group);
         if (!Hub.connected()) return;
         if (Actions.prefs(c).getBoolean("message_alert", true)) {
             Hub.send("Message alert", s -> {
@@ -97,14 +99,22 @@ public final class Messages {
         Parcelable[] msgs = x.getParcelableArray(Notification.EXTRA_MESSAGES);
         if (msgs != null && msgs.length > 0 && msgs[msgs.length - 1] instanceof Bundle) {
             Bundle last = (Bundle) msgs[msgs.length - 1];
+            if (last.getCharSequence("sender") == null && last.getParcelable("sender_person") == null) {
+                // the newest message is the user's own (e.g. a reply just sent): not a new message
+                return new String[]{from, "", ""};
+            }
             String t = cs(last.getCharSequence("text"));
             if (!t.isEmpty()) text = t;
             String sender = cs(last.getCharSequence("sender"));
             if (!sender.isEmpty()) from = sender;
         }
         String conv = cs(x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE));
-        if (!conv.isEmpty() && !conv.equals(from)) from = from.isEmpty() ? conv : from + " in " + conv;
-        return new String[]{from, text};
+        boolean group = android.os.Build.VERSION.SDK_INT >= 28 && x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false);
+        if (!conv.isEmpty() && !conv.equals(from)) {
+            from = from.isEmpty() ? conv : from + " in " + conv;
+            group = true;
+        }
+        return new String[]{from, text, group ? "group" : ""};
     }
 
     /** Reads one conversation's latest message aloud. */
