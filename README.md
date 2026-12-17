@@ -71,7 +71,6 @@ Every update must be signed with the same key, or Android refuses to install it 
 For GitHub Actions, add repository secrets `SPH_KEYSTORE_BASE64` (the .jks file, base64-encoded),
 `SPH_KEYSTORE_PASSWORD`, `SPH_KEY_ALIAS` and `SPH_KEY_PASSWORD`; each push then builds a signed APK,
 and pushing a tag such as `v0.5` publishes it on the Releases page.
-```
 
 All tests use a stereo simulated from Smart Sync's code, so they show the app follows Smart Sync's
 behavior, not that a real stereo accepts it.
