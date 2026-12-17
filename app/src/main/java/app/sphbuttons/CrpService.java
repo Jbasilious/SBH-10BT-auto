@@ -337,8 +337,9 @@ public class CrpService extends Service {
 
                 @Override
                 public void onSessionStarted(CrpSession started) {
-                    Hub.session = started;
+                    // car mode first, so anything that sees the session connected also sees car mode on
                     CarMode.onStereoConnected(CrpService.this);
+                    Hub.session = started;
                     MediaBridge.refresh();
                     if (!MediaBridge.hasAccess(CrpService.this)) {
                         AppLog.add("Tip: allow notification access so music and messages work with the stereo");

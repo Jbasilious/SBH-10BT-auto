@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 // Release signing. The key is never in the repository. It is read from, in order:
@@ -23,7 +24,8 @@ if (propsFile.exists()) {
 
 android {
     namespace 'app.sphbuttons'
-    compileSdk 34
+    compileSdk 37
+    compileSdkMinor 1
 
     defaultConfig {
         applicationId 'app.sphbuttons'
@@ -52,8 +54,12 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_11
-        targetCompatibility JavaVersion.VERSION_11
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose true
     }
 
     lint {
@@ -75,6 +81,19 @@ android {
 }
 
 dependencies {
+    def composeBom = platform('androidx.compose:compose-bom:2026.12.00')
+    implementation composeBom
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.1'
+    implementation 'androidx.savedstate:savedstate-ktx:1.5.0'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+    testImplementation composeBom
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+
     testImplementation 'junit:junit:4.13.2'
     // 4.18 can't run Android 14 (its Android 14 build lacks a class it expects); use -ProbolectricVersion=4.14.1 -Psdks=34 for that one
     testImplementation "org.robolectric:robolectric:${project.findProperty('robolectricVersion') ?: '4.18.1'}"
