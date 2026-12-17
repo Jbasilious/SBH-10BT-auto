@@ -45,7 +45,7 @@ import app.sphbuttons.crp.Frame;
  * connected through Robolectric's simulated Bluetooth.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34)
+
 public class AppFlowTest {
     private static final String MAPS = "com.google.android.apps.maps";
     private static final String SPOTIFY = "com.spotify.music";

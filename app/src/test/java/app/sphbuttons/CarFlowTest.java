@@ -38,7 +38,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34)
+
 public class CarFlowTest {
     private Application app;
 
@@ -214,6 +214,16 @@ public class CarFlowTest {
         Intent i = shadowOf(app).getNextStartedActivity();
         assertEquals(CarActivity.class.getName(), i.getComponent().getClassName());
         assertEquals(Conversations.recent().get(0).key, i.getStringExtra(CarActivity.EXTRA_REPLY));
+    }
+
+    @Test
+    public void openingAConversationUsesTheNarrowestBackgroundStartMode() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            int ifVisible = android.app.ActivityOptions.class.getField("MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE").getInt(null);
+            assertEquals(ifVisible, Conversations.openMode());
+        } else {
+            assertEquals(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED, Conversations.openMode());
+        }
     }
 
     @Test

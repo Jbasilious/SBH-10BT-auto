@@ -189,7 +189,11 @@ public final class Messages {
         AudioManager am = c.getSystemService(AudioManager.class);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(attributes()).build();
-        am.requestAudioFocus(focus);
+        int granted = am.requestAudioFocus(focus);
+        if (granted != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            // Newer Android versions can refuse audio from apps in the background; the log shows if that happens.
+            AppLog.add("Read-aloud: audio focus " + (granted == AudioManager.AUDIOFOCUS_REQUEST_DELAYED ? "delayed" : "refused") + " by Android");
+        }
         boolean viaStereo = Hub.connected() && Actions.prefs(c).getBoolean("reading_source", true);
         if (viaStereo) Hub.send("Reading start", s -> s.sendReading(true));
         long deadline = System.currentTimeMillis() + (viaStereo ? 2500 : 0);

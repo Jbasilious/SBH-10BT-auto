@@ -161,6 +161,19 @@ public final class Conversations {
         }
     }
 
+    /** The newest background-start mode this Android version offers for opening a conversation. */
+    static int openMode() {
+        int mode = android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            try {
+                mode = android.app.ActivityOptions.class.getField("MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE").getInt(null);
+            } catch (ReflectiveOperationException ignored) {
+                // older platform: keep the general mode
+            }
+        }
+        return mode;
+    }
+
     /** Opens the conversation in its app. */
     public static boolean open(Context ctx, Conversation c) {
         if (c == null) return false;
@@ -169,9 +182,11 @@ public final class Conversations {
             if (c.open != null) {
                 Bundle opts = null;
                 if (android.os.Build.VERSION.SDK_INT >= 34) {
-                    // Android 14: the sender must allow the other app's screen to open from it
-                    opts = android.app.ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(
-                            android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle();
+                    // Android 14+: the sender must allow the other app's screen to open from it.
+                    // Android 16+ has a narrower mode that only allows it while the car screen is visible,
+                    // which is always the case here; Android 17 asks apps to use it instead of the old one.
+                    opts = android.app.ActivityOptions.makeBasic()
+                            .setPendingIntentBackgroundActivityStartMode(openMode()).toBundle();
                 }
                 c.open.send(ctx, 0, null, null, null, null, opts);
                 return true;

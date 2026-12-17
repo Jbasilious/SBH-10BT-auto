@@ -18,7 +18,8 @@ import org.robolectric.annotation.GraphicsMode;
 /** Renders the car screen with sample data, so its look can be checked without a phone. */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = 34)
+@Config(sdk = 37)
+
 public class CarScreenshotTest {
     private Application app;
 

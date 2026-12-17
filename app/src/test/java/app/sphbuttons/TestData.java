@@ -116,11 +116,11 @@ final class TestData {
         nm.createNotificationChannel(new NotificationChannel("c", "c", NotificationManager.IMPORTANCE_DEFAULT));
         PendingIntent replyPi = PendingIntent.getBroadcast(app, id, new Intent(REPLY_ACTION).putExtra("from", from),
                 PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification.Action reply = new Notification.Action.Builder(
+        Notification.Action.Builder rb = new Notification.Action.Builder(
                 Icon.createWithResource(app, android.R.drawable.ic_menu_send), "Reply", replyPi)
-                .addRemoteInput(new RemoteInput.Builder("reply_text").setLabel("Reply").build())
-                .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
-                .build();
+                .addRemoteInput(new RemoteInput.Builder("reply_text").setLabel("Reply").build());
+        if (android.os.Build.VERSION.SDK_INT >= 28) rb.setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY);
+        Notification.Action reply = rb.build();
         Notification n = new Notification.Builder(app, "c")
                 .setSmallIcon(android.R.drawable.sym_def_app_icon)
                 .setCategory(Notification.CATEGORY_MESSAGE)

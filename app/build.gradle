@@ -10,8 +10,8 @@ android {
         applicationId 'app.sphbuttons'
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName '0.4'
+        versionCode 6
+        versionName '0.4.1'
     }
 
     buildTypes {
@@ -36,6 +36,8 @@ android {
                 maxHeapSize = "2g"
                 systemProperty 'shots.dir', "${rootProject.projectDir}/build/shots"
                 systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+                // Android versions to test on: newest by default; all with -Psdks=26,28,30,31,33,34,35,36,37
+                systemProperty 'robolectric.enabledSdks', (project.findProperty('sdks') ?: '37')
             }
         }
     }
@@ -43,5 +45,6 @@ android {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.robolectric:robolectric:4.14.1'
+    // 4.18 can't run Android 14 (its Android 14 build lacks a class it expects); use -ProbolectricVersion=4.14.1 -Psdks=34 for that one
+    testImplementation "org.robolectric:robolectric:${project.findProperty('robolectricVersion') ?: '4.18.1'}"
 }

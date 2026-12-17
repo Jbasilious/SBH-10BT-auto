@@ -9,7 +9,7 @@ import org.robolectric.annotation.GraphicsMode;
 
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = 34, qualifiers = "w411dp-h891dp-night-xxhdpi")
+@Config(sdk = 37, qualifiers = "w411dp-h891dp-night-xxhdpi")
 public class ScreenshotTest {
     @Test
     public void mainScreen() throws Exception {

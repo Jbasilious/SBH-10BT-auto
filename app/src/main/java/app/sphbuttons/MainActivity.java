@@ -50,7 +50,7 @@ public class MainActivity extends Activity implements AppLog.Watcher {
     private static final String SMART_SYNC = "jp.pioneer.carsync";
 
     private TextView state, lastButton, lastAction, nowPlaying, latestMessage, source, info, log;
-    private Button startStop, bluetoothStep, listenerStep, overlayStep, batteryStep, smartSyncStep;
+    private Button startStop, bluetoothStep, listenerStep, restrictedStep, overlayStep, batteryStep, smartSyncStep;
     private LinearLayout root, sourceRow;
     private String shownSources = "";
     private int pad;
@@ -68,7 +68,6 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         scroll.addView(root);
         setContentView(scroll);
 
-        heading("SPH Buttons");
         state = text(18, true);
         lastButton = text(26, true);
         lastAction = text(14, false);
@@ -94,6 +93,8 @@ public class MainActivity extends Activity implements AppLog.Watcher {
         note("Each step only needs doing once.");
         bluetoothStep = wideButton("", v -> askPermissions());
         listenerStep = wideButton("", v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        restrictedStep = wideButton("   Switch greyed out? Tap here, then \u22EE (top right) \u2192 Allow restricted settings, and try again",
+                v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
         overlayStep = wideButton("", v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         batteryStep = wideButton("", v -> askBattery());
         smartSyncStep = wideButton("", v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + SMART_SYNC))));
@@ -196,6 +197,8 @@ public class MainActivity extends Activity implements AppLog.Watcher {
     private void updateSetup() {
         bluetoothStep.setText(mark(hasBluetoothPermission()) + "Nearby devices and notifications permission");
         listenerStep.setText(mark(MediaBridge.hasAccess(this)) + "Notification access (music and message apps)");
+        // Apps installed from a file can't get notification access until "restricted settings" are allowed
+        restrictedStep.setVisibility(MediaBridge.hasAccess(this) ? View.GONE : View.VISIBLE);
         overlayStep.setText(mark(Settings.canDrawOverlays(this)) + "Allow opening apps from the background");
         PowerManager pm = getSystemService(PowerManager.class);
         batteryStep.setText(mark(pm.isIgnoringBatteryOptimizations(getPackageName())) + "Keep running in the background (no battery limits)");

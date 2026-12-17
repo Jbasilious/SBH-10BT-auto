@@ -27,7 +27,7 @@ import java.util.Set;
 import app.sphbuttons.crp.Buttons;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34)
+
 public class ScreenTest {
     private static void collect(View v, List<Button> out) {
         if (v instanceof Button) out.add((Button) v);

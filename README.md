@@ -32,8 +32,12 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
 javac -d build/test app/src/main/java/app/sphbuttons/crp/*.java test/SimulatedStereoTest.java
 java -cp build/test SimulatedStereoTest
 
-# the whole app against a simulated stereo over simulated Bluetooth (Robolectric)
+# the whole app against a simulated stereo over simulated Bluetooth (Robolectric), on Android 17
 gradle testDebugUnitTest
+# ... on Android 8, 9, 11, 12, 13, 15, 16 and 17
+gradle testDebugUnitTest -Psdks=26,28,30,31,33,35,36,37
+# ... on Android 14 (needs the older Robolectric)
+gradle testDebugUnitTest -Psdks=34 -ProbolectricVersion=4.14.1
 
 gradle assembleDebug   # needs the Android SDK (platform 34); APK in app/build/outputs/apk/debug/
 ```
