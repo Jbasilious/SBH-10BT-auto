@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -47,16 +48,42 @@ class SettingsScreenTest {
     }
 
     @Test
-    @Config(qualifiers = "w411dp-h3200dp-notnight-xxhdpi")
-    fun lightFull() = shot("settings_light")
+    @Config(qualifiers = "w411dp-h891dp-notnight-xxhdpi")
+    fun lightMain() = shot("settings_light")
 
     @Test
-    @Config(qualifiers = "w411dp-h3200dp-night-xxhdpi")
-    fun darkFull() = shot("settings_dark")
+    @Config(qualifiers = "w411dp-h1600dp-night-xxhdpi")
+    fun everyPageOpensAndGoesBack() {
+        shot("settings_dark")
+        for (p in SETTINGS_PAGES) {
+            rule.onNodeWithText(p.title).performClick()
+            rule.waitForIdle()
+            rule.onAllNodesWithText(p.title).fetchSemanticsNodes().let { assert(it.isNotEmpty()) { "title of ${p.title}" } }
+            rule.onNodeWithText("Finish setup").assertDoesNotExist()
+            shot("settings_page_${p.id}")
+            rule.onNodeWithContentDescription("Back").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Troubleshooting").assertExists()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
+    fun systemBackReturnsToTheList() {
+        rule.onNodeWithText("Voice").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Try it").assertExists()
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Try it").assertDoesNotExist()
+        rule.onNodeWithText("Stereo buttons").assertExists()
+    }
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
     fun changingAButtonAction() {
+        rule.onNodeWithText("Stereo buttons").performClick()
+        rule.waitForIdle()
         val list = rule.onNode(hasScrollAction())
         list.performScrollToNode(hasText("Navi (hold)"))
         rule.onNodeWithText("Navi", useUnmergedTree = true).performClick()

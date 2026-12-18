@@ -54,6 +54,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -134,6 +135,10 @@ class MainActivity : ComponentActivity() {
     }
 
     fun askCallPermission() = askCall.launch(Manifest.permission.CALL_PHONE)
+
+    /** Every step on the Setup page done. */
+    fun setupComplete(): Boolean = hasBluetoothPermission() && MediaBridge.hasAccess(this) &&
+        Settings.canDrawOverlays(this) && ignoringBattery()
 
     fun hasBluetoothPermission() = Build.VERSION.SDK_INT < 31 ||
         checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -352,11 +357,20 @@ fun SettingsScreen(a: MainActivity, initialCrash: String?) {
     var stereoPicker by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     observeApp()
 
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
+    val current = SETTINGS_PAGES.firstOrNull { it.id == page }
+
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             TopAppBar(
-                title = { Text("SPH Buttons") },
+                title = { Text(current?.title ?: "SPH Buttons") },
+                navigationIcon = {
+                    if (current != null) {
+                        IconButton(onClick = { page = null }) { Icon(icon(R.drawable.ic_arrow_back), contentDescription = "Back") }
+                    }
+                },
                 scrollBehavior = scroll,
                 colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
             )
@@ -367,23 +381,35 @@ fun SettingsScreen(a: MainActivity, initialCrash: String?) {
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            item { StatusCard(a, onConnect = { stereoPicker = a.bondedDevices().takeIf { it.isNotEmpty() } }) }
-            item { CarScreenGroup(a) }
-            item { SetupGroup(a) }
-            item { StereoGroup() }
-            item { AppsGroup(a) { label, key -> appPickerFor = label to key } }
-            item { MusicGroup() }
-            item { VoiceGroup() }
-            item { MessagesGroup() }
-            item { ConnectionGroup() }
-            item { ButtonsGroup("Button actions", "Tap a button to change what it does. Holding a button can do something different from a short press.", MainActivity.STEREO_BUTTONS) { mappingFor = it } }
-            if (Actions.prefs(a).getBoolean("knob_seen", false)) {
-                item { ButtonsGroup("Knob", "While the car screen is open, the knob moves around it instead (see Car screen).", MainActivity.KNOB) { mappingFor = it } }
+            when (page) {
+                null -> {
+                    item { StatusCard(a, onConnect = { stereoPicker = a.bondedDevices().takeIf { it.isNotEmpty() } }) }
+                    if (!a.setupComplete()) item { SetupReminder { page = "setup" } }
+                    item { SettingsIndex { page = it } }
+                }
+                "car" -> item { CarScreenGroup(a) }
+                "apps" -> item { AppsGroup(a) { label, key -> appPickerFor = label to key } }
+                "music" -> item { MusicGroup() }
+                "voice" -> item { VoiceGroup() }
+                "messages" -> item { MessagesGroup() }
+                "buttons" -> {
+                    item { ButtonsGroup("Button actions", "Tap a button to change what it does. Holding a button can do something different from a short press.", MainActivity.STEREO_BUTTONS) { mappingFor = it } }
+                    if (Actions.prefs(a).getBoolean("knob_seen", false)) {
+                        item { ButtonsGroup("Knob", "While the car screen is open, the knob moves around it instead (see Car screen).", MainActivity.KNOB) { mappingFor = it } }
+                    }
+                    item { ButtonsGroup("Media buttons", "Sent by the stereo while its source is App.", MainActivity.MEDIA) { mappingFor = it } }
+                }
+                "stereo" -> {
+                    item { StereoGroup() }
+                    item { ConnectionGroup() }
+                }
+                "setup" -> item { SetupGroup(a) }
+                "help" -> {
+                    item { NavigationCheckGroup() }
+                    item { TestingGroup(a) }
+                    item { LogGroup(a) }
+                }
             }
-            item { ButtonsGroup("Media buttons", "Sent by the stereo while its source is App.", MainActivity.MEDIA) { mappingFor = it } }
-            item { NavigationCheckGroup() }
-            item { TestingGroup(a) }
-            item { LogGroup(a) }
         }
     }
 
@@ -424,6 +450,62 @@ fun SettingsScreen(a: MainActivity, initialCrash: String?) {
 // ---------------------------------------------------------------------------------------------- building blocks
 
 /** A titled group of settings on a rounded surface. */
+/** A page of settings, opened from the main list. */
+data class SettingsPage(val id: String, val title: String, val icon: Int, val summary: String)
+
+val SETTINGS_PAGES = listOf(
+    SettingsPage("car", "Car screen", R.drawable.ic_home, "Opening it, car bar, lock screen, colors"),
+    SettingsPage("apps", "Your apps", R.drawable.ic_apps, "Navigation, music, custom app, home address, favorite"),
+    SettingsPage("music", "Music", R.drawable.ic_music_note, "Which app is followed, stereo source"),
+    SettingsPage("voice", "Voice", R.drawable.ic_mic, "Microphone and assistant"),
+    SettingsPage("messages", "Messages", R.drawable.ic_chat, "Alerts, reading aloud, auto-reply"),
+    SettingsPage("buttons", "Stereo buttons", R.drawable.ic_dialpad, "What each button does"),
+    SettingsPage("stereo", "Stereo and connection", R.drawable.ic_bluetooth, "Source, connecting, closing, notification"),
+    SettingsPage("setup", "Setup", R.drawable.ic_done, "Permissions, notification access, battery"),
+    SettingsPage("help", "Troubleshooting", R.drawable.ic_bug_report, "Navigation check, PC simulator, log"),
+)
+
+@Composable
+fun SettingsIndex(open: (String) -> Unit) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            SETTINGS_PAGES.forEach { p ->
+                ListItem(
+                    headlineContent = { Text(p.title) },
+                    supportingContent = { Text(p.summary) },
+                    leadingContent = { Icon(icon(p.icon), contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    trailingContent = { Icon(icon(R.drawable.ic_chevron_right), contentDescription = null) },
+                    colors = rowColors,
+                    modifier = Modifier.clickable { open(p.id) },
+                )
+            }
+        }
+    }
+}
+
+/** Shown on the main page until every setup step is done. */
+@Composable
+fun SetupReminder(open: () -> Unit) {
+    Card(
+        onClick = open,
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ListItem(
+            headlineContent = { Text("Finish setup") },
+            supportingContent = { Text("Some permissions are still needed for buttons, music or messages to work") },
+            leadingContent = { Icon(icon(R.drawable.ic_done), contentDescription = null) },
+            trailingContent = { Icon(icon(R.drawable.ic_chevron_right), contentDescription = null) },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+        )
+    }
+}
+
 @Composable
 fun SettingsGroup(title: String, note: String? = null, content: @Composable () -> Unit) {
     Column {
