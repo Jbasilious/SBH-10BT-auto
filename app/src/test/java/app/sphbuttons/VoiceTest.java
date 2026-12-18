@@ -60,11 +60,32 @@ public class VoiceTest {
 
     @Test
     public void fallsBackToTheAssistAction() throws Exception {
-        handles(GOOGLE, "Assist", Intent.ACTION_ASSIST, false);
+        handles("com.example.assistant", "Assist", Intent.ACTION_ASSIST, false);
         Voice.assistant(app);
         Intent i = started();
         assertEquals(Intent.ACTION_ASSIST, i.getAction());
-        assertEquals(GOOGLE, i.getComponent().getPackageName());
+        assertEquals("com.example.assistant", i.getComponent().getPackageName());
+    }
+
+    @Test
+    public void geminiComesBeforeTheHeadsetVoiceCommand() throws Exception {
+        handles(BIXBY, "Voice", Intent.ACTION_VOICE_COMMAND, false);
+        handles(GEMINI, "Main", Intent.ACTION_MAIN, true);
+        Voice.assistant(app);
+        assertEquals(GEMINI, started().getComponent().getPackageName());
+    }
+
+    @Test
+    public void theGoogleAppIsNeverUsedOrListed() throws Exception {
+        // Its voice entries open and do nothing since Gemini replaced Google Assistant.
+        handles(GOOGLE, "Voice", Intent.ACTION_VOICE_COMMAND, false);
+        handles(GOOGLE, "Assist", Intent.ACTION_ASSIST, false);
+        Actions.prefs(app).edit().putString("assistant_app", GOOGLE).apply();
+        String r = Voice.assistant(app);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("no voice assistant found", r);
+        assertNull(started());
+        assertTrue(Voice.assistantApps(app).isEmpty());
     }
 
     @Test

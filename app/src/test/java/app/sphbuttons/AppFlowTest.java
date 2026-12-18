@@ -66,6 +66,7 @@ public class AppFlowTest {
         launcherApp(spm, MAPS);
         launcherApp(spm, SPOTIFY);
         launcherApp(spm, SMS);
+        launcherApp(spm, Voice.GEMINI_APP);
         ComponentName voice = new ComponentName(GOOGLE, GOOGLE + ".Voice");
         spm.addActivityIfNotPresent(voice);
         IntentFilter vf = new IntentFilter(Intent.ACTION_VOICE_COMMAND);
@@ -269,10 +270,9 @@ public class AppFlowTest {
         i = nextActivity();
         assertEquals(Intent.ACTION_DIAL, i.getAction());
 
-        stereo.press(6, false); // Voice
+        stereo.press(6, false); // Voice: Gemini (the Google app's voice entry does nothing since 2026)
         i = nextActivity();
-        assertEquals(Intent.ACTION_VOICE_COMMAND, i.getAction());
-        assertEquals(GOOGLE, i.getComponent().getPackageName());
+        assertEquals(Voice.GEMINI_APP, i.getComponent().getPackageName());
         // the action text is written just after the app opens, on the stereo's thread
         waitFor("voice action logged", () -> AppLog.lastAction.contains("phone mic"));
     }

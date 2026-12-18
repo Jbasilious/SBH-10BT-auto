@@ -232,6 +232,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The log with a short header; the recent lines in memory if the log file is empty. */
+    fun logText(): String {
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Exception) {
+            "?"
+        }
+        val header = "SPH Buttons $version, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+            "State: ${AppLog.state}\n\n"
+        val body = readLog().ifBlank { AppLog.recent(400) }.ifBlank { "(the log is empty)\n" }
+        return header + body
+    }
+
+    /** Saves the log to Downloads, telling Android when it's complete so other apps see its full size. */
     fun saveLog() {
         if (Build.VERSION.SDK_INT < 29) {
             shareLog()
@@ -241,6 +255,7 @@ class MainActivity : ComponentActivity() {
         val v = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
         if (uri == null) {
@@ -248,19 +263,32 @@ class MainActivity : ComponentActivity() {
             return
         }
         try {
-            contentResolver.openOutputStream(uri)?.use { it.write(readLog().toByteArray(Charsets.UTF_8)) }
-            Toast.makeText(this, "Saved to Downloads as $name", Toast.LENGTH_LONG).show()
+            val bytes = logText().toByteArray(Charsets.UTF_8)
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw java.io.IOException("no output stream")
+            contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            Toast.makeText(this, "Saved to Downloads as $name (${bytes.size / 1024 + 1} KB)", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
+            contentResolver.delete(uri, null, null)
             Toast.makeText(this, "Could not save: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
+    /** Shares the log as a .txt attachment (a long log is too big to send as message text). */
     fun shareLog() {
-        var text = readLog()
-        if (text.length > 400_000) text = text.substring(text.length - 400_000)
-        val i = Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_SUBJECT, "SPH Buttons log").putExtra(Intent.EXTRA_TEXT, text)
-        startActivity(Intent.createChooser(i, "Share log"))
+        try {
+            val dir = File(cacheDir, "logs").apply { mkdirs() }
+            val f = File(dir, "sph-buttons-log.txt")
+            f.writeText(logText(), Charsets.UTF_8)
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
+            val i = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "SPH Buttons log")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            i.clipData = android.content.ClipData.newRawUri("SPH Buttons log", uri)
+            startActivity(Intent.createChooser(i, "Share log"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not share: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     companion object {
@@ -631,7 +659,7 @@ fun VoiceGroup() = SettingsGroup("Voice", "Phone calls always use the stereo for
     RadioRows("mic", "phone", listOf("phone" to "Phone's microphone", "stereo" to "Stereo's microphone (needs a mic plugged into the stereo)"))
     val c = LocalContext.current
     SectionTitle("Assistant for the mic buttons", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
-    RadioRows("assistant_app", "auto", listOf("auto" to "Automatic (the phone's own choice, as a Bluetooth headset's voice button)") +
+    RadioRows("assistant_app", "auto", listOf("auto" to "Automatic (Gemini if installed, otherwise the phone's assistant)") +
         Voice.assistantApps(c).map { it to appLabel(c, it) })
     ListItem(headlineContent = { Text("Try it") }, colors = rowColors,
         modifier = Modifier.clickable { AppLog.lastAction = Voice.assistant(c) })

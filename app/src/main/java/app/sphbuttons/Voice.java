@@ -42,11 +42,11 @@ public final class Voice {
     }
 
     /**
-     * Opens the voice assistant. Google Assistant was replaced by Gemini on phones in 2026, so the old
-     * "Google app voice command" may do nothing. In order:
-     * 1. the app chosen in settings, if any;
-     * 2. the voice command, as a Bluetooth headset's voice button sends it (the phone's own choice);
-     * 3. the system assist action; 4. the Gemini app; 5. the Google app's voice command.
+     * Opens the voice assistant. Google Assistant was replaced by Gemini on phones in 2026, and the
+     * Google app's voice entries now open and do nothing (confirmed on the user's Samsung), so the
+     * Google app is never used. In order:
+     * 1. the app chosen in settings, if any; 2. Gemini;
+     * 3. the voice command (as a Bluetooth headset sends it) or the assist action, if another app answers.
      * If nothing can be opened, the user is told on screen.
      */
     public static String assistant(Context c) {
@@ -55,16 +55,15 @@ public final class Voice {
         android.content.pm.PackageManager pm = c.getPackageManager();
         String chosen = Actions.prefs(c).getString("assistant_app", "auto");
         java.util.List<Intent> tries = new java.util.ArrayList<>();
-        if (chosen != null && !"auto".equals(chosen)) tries.addAll(intentsFor(c, chosen));
+        if (chosen != null && !"auto".equals(chosen) && !GOOGLE_APP.equals(chosen)) tries.addAll(intentsFor(c, chosen));
+        if (pm.getLaunchIntentForPackage(GEMINI_APP) != null) tries.addAll(intentsFor(c, GEMINI_APP));
         tries.add(new Intent(Intent.ACTION_VOICE_COMMAND));
         tries.add(new Intent(Intent.ACTION_ASSIST));
-        Intent gemini = pm.getLaunchIntentForPackage(GEMINI_APP);
-        if (gemini != null) tries.add(gemini);
-        tries.add(new Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GOOGLE_APP));
         for (Intent i : tries) {
             android.content.pm.ResolveInfo ri = pm.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
             if (ri == null || ri.activityInfo == null) continue;
             String who = ri.activityInfo.packageName;
+            if (GOOGLE_APP.equals(who)) continue; // opens and does nothing since Gemini replaced Assistant
             boolean chooser = "android".equals(who) || who.endsWith(".resolver") || ri.activityInfo.name.contains("Resolver");
             if (!chooser) i.setComponent(new android.content.ComponentName(who, ri.activityInfo.name));
             String r = Actions.start(c, i, "assistant: " + (chooser ? "asking which app" : who) + " (" + mic + ")");
@@ -95,7 +94,8 @@ public final class Voice {
         if (pm.getLaunchIntentForPackage(GEMINI_APP) != null) pkgs.add(GEMINI_APP);
         for (String action : new String[]{Intent.ACTION_VOICE_COMMAND, Intent.ACTION_ASSIST}) {
             for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(new Intent(action), 0)) {
-                if (!ri.activityInfo.packageName.equals(c.getPackageName())) pkgs.add(ri.activityInfo.packageName);
+                String p = ri.activityInfo.packageName;
+                if (!p.equals(c.getPackageName()) && !p.equals(GOOGLE_APP)) pkgs.add(p);
             }
         }
         return new java.util.ArrayList<>(pkgs);
