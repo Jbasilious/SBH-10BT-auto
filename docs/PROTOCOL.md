@@ -107,7 +107,12 @@ Indexes count DATA from D0 = DATA[0]. All multi-byte numbers are big-endian; lev
   DATA[15]: 0 time alignment, 1 auto EQ, 2 save, 3 load, 4 bass booster, 5 loudness, 6 ALC, 7 SLA.
   DATA[16] bit 3 sound retriever (protocol 4). DATA[18] bits 1-2: preset set (0 other, 1 Brazil, 2 India).
   DATA[8] bit 0: preset keys 1-6.
-- **Open now** (device status): DATA[16] bit 1. Smart Sync only reads or changes sound while this is set.
+- **Open now** (device status): DATA[16] bit 1 (the sound menu). Smart Sync reads all sound settings only while
+  this is set.
+- **Sound FX** (smartphone receivers such as the SPH-10BT): spec DATA[13] bit 3, open now in status DATA[17]
+  bit 3 (protocol 4). Smart Sync's equalizer screen for these uses Sound FX: it only needs the equalizer bit
+  of the spec and of the audio setting status, and sends the same `22 01 00` / `22 01 01` changes. On the
+  user's SPH-10BT, the sound menu bit is not set but Smart Sync still changes the EQ.
 - **Audio setting status** `10 02 81` → `11 02 E1` (also sent as `11 02 01`, acked `10 02 C1`): DATA[1], DATA[2]
   repeat the bits of spec DATA[14], DATA[15] for what is open right now.
 - **Read** `34 01 xx` → `35 01 (E0|xx)`; the stereo also sends `35 01 xx` after any change (no ack):

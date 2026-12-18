@@ -49,11 +49,23 @@ public final class CarMode {
      * (car screen, car bar, settings); anything being read aloud stops.
      */
     public static void quit(Context c, String why) {
-        AppLog.add("Closing the app: " + why);
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastQuit < 5000) return; // the socket closing and Bluetooth's notice both arrive
+        lastQuit = now;
+        AppLog.add("Closing the app: " + why + ". Only the listener for the stereo keeps running.");
         Messages.stopSpeaking();
         stop(c);
-        main.post(MainActivity::finishIfOpen);
+        Conversations.clear();
+        NavWatcher.clear();
+        main.post(() -> {
+            CarActivity.finishIfOpen();
+            MainActivity.finishIfOpen();
+            // stop watching notifications (music, messages, navigation) until the stereo is back
+            PhoneListener.sleep();
+        });
     }
+
+    static long lastQuit = -10_000;
 
     /** The stereo connected: turn car mode on and show the car screen, if the user wants that. */
     public static void onStereoConnected(Context c) {

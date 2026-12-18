@@ -56,7 +56,7 @@ public class AppFlowTest {
     private static final String GOOGLE = "com.google.android.googlequicksearchbox";
 
     private Application app;
-    private boolean withSound;
+    private boolean withSound, soundFxOnly;
     private ServiceController<CrpService> service;
     private FakeStereo stereo;
 
@@ -121,7 +121,8 @@ public class AppFlowTest {
         shadowOf(dev).setName("SPH-10BT");
         BluetoothSocket sock = shadowOf(CrpService.listening).deviceConnected(dev);
         stereo = new FakeStereo(shadowOf(sock).getOutputStreamSink(), shadowOf(sock).getInputStreamFeeder());
-        stereo.sound = withSound;
+        stereo.sound = withSound || soundFxOnly;
+        stereo.soundFxOnly = soundFxOnly;
         Thread t = new Thread(stereo, "fake-stereo");
         t.setDaemon(true);
         t.start();
@@ -277,10 +278,41 @@ public class AppFlowTest {
     }
 
     @Test
+    public void sphStyleEqualizerThroughSoundFx() throws Exception {
+        // The SPH-10BT case: no sound menu for the phone, but Smart Sync changes its EQ through Sound FX.
+        soundFxOnly = true;
+        connectStereo();
+        AudioState a = Hub.session.audio;
+        assertTrue("Sound FX", a.soundFx && a.soundFxEnabled);
+        assertTrue(!a.enabled);
+        assertTrue("equalizer offered", a.eqUsable());
+        waitFor("equalizer read", () -> a.eqType == 1 && a.eqBands != null);
+        Thread.sleep(400);
+        assertTrue("only the EQ is asked for", !stereo.saw(0x34, 0x01, 0x81));
+        Hub.send("test", s -> s.setEqualizer(AudioState.EQ_VOCAL));
+        waitFor("vocal on the stereo", () -> stereo.eq == 3);
+        waitFor("and back in the app", () -> a.eqType == 3);
+    }
+
+    @Test
+    public void connectionEndingClosesTheAppAtOnce() throws Exception {
+        connectStereo();
+        org.robolectric.android.controller.ActivityController<CarActivity> car = Robolectric.buildActivity(CarActivity.class).setup().visible();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(CarMode.active);
+        Hub.session.close(); // the car was switched off: the stereo's connection just ends
+        waitFor("car mode off without waiting a minute", () -> !CarMode.active);
+        waitFor("car screen closed", () -> car.get().isFinishing());
+        assertTrue(AppLog.recent(50).contains("Closing the app: the stereo's connection ended"));
+    }
+
+    @Test
     public void stereoWithoutSoundForThePhoneSaysSo() throws Exception {
         connectStereo();
-        assertTrue(AppLog.info.toString().contains("Sound controls: none for the phone"));
+        assertTrue(AppLog.info.toString().contains("Sound controls: none listed"));
         assertTrue(!Hub.session.audio.enabled);
+        assertTrue(!Hub.session.audio.eqUsable());
+        Thread.sleep(500);
         assertTrue(!stereo.saw(0x34, 0x01, 0x80));
     }
 

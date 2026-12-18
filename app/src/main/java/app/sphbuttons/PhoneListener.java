@@ -16,6 +16,28 @@ public class PhoneListener extends NotificationListenerService {
         return instance != null;
     }
 
+    /** Stops watching notifications until {@link #wake} (the stereo disconnected). */
+    public static void sleep() {
+        PhoneListener l = instance;
+        if (l == null) return;
+        try {
+            l.requestUnbind();
+            AppLog.add("Notification watching paused until the stereo connects");
+        } catch (RuntimeException e) {
+            AppLog.add("Couldn't pause notification watching: " + e.getMessage());
+        }
+    }
+
+    /** Starts watching notifications again (the stereo connected, or the app was opened). */
+    public static void wake(android.content.Context c) {
+        if (instance != null || !MediaBridge.hasAccess(c)) return;
+        try {
+            requestRebind(MediaBridge.listenerName(c));
+        } catch (RuntimeException e) {
+            AppLog.add("Couldn't resume notification watching: " + e.getMessage());
+        }
+    }
+
     @Override
     public void onListenerConnected() {
         AppLog.init(this);

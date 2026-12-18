@@ -399,10 +399,11 @@ public class CrpService extends Service {
 
                 @Override
                 public void onSessionStarted(CrpSession started) {
+                    PhoneListener.wake(CrpService.this);
                     // car mode first, so anything that sees the session connected also sees car mode on
                     CarMode.onStereoConnected(CrpService.this);
                     Hub.session = started;
-                    if (started.audio.enabled) Hub.send("Sound settings", CrpSession::requestAudioSettings);
+                    Hub.send("Sound settings", CrpSession::requestAudioSettings);
                     MediaBridge.refresh();
                     if (!MediaBridge.hasAccess(CrpService.this)) {
                         AppLog.add("Tip: allow notification access so music and messages work with the stereo");
@@ -418,7 +419,13 @@ public class CrpService extends Service {
             boolean wasStarted = Hub.session != null;
             Hub.session = null;
             session = null;
-            if (wasStarted) CarMode.onStereoDisconnected(this);
+            if (wasStarted) {
+                if (conn instanceof BluetoothSocket && !stopping && Actions.prefs(this).getBoolean("quit_on_disconnect", true)) {
+                    CarMode.quit(this, "the stereo's connection ended");
+                } else {
+                    CarMode.onStereoDisconnected(this);
+                }
+            }
             try {
                 conn.close();
             } catch (IOException ignored) {

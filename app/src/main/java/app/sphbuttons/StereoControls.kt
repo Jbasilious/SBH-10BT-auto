@@ -166,12 +166,16 @@ fun SoundControls() {
         return
     }
     val a = s.audio
-    when {
-        !a.audioMenu || !a.anySupported() -> { Note("This stereo doesn't let the phone change its sound."); return }
-        !a.enabled -> { Note("The stereo isn't taking sound changes right now (it may be off, or showing a menu)."); return }
+    if (!a.anySupported()) {
+        Note("This stereo didn't list any sound settings the phone can change. Share the log from Troubleshooting so this can be looked at.")
+        return
+    }
+    if (!a.eqUsable() && !a.enabled) {
+        Note("The stereo isn't taking sound changes right now (it may be off, or showing a menu).")
+        return
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (a.eqOpen()) {
+        if (a.eqUsable()) {
             Heading("Equalizer")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 a.presets().forEach { eq ->
@@ -181,7 +185,9 @@ fun SoundControls() {
             }
             val bands = a.eqBands
             if (AudioState.isCustom(a.eqType) && bands != null) CustomEq(a.eqType, bands, a.eqMin, a.eqMax)
+            else if (AudioState.isCustom(a.eqType)) Note("Band levels show once the stereo reports them.")
         }
+        if (!a.enabled) return@Column // fader, balance and the rest need the stereo's sound menu
         if ((a.faderOpen() || a.balanceOpen()) && a.fader != Int.MIN_VALUE) {
             if (a.faderOpen()) LevelSlider("Fader", a.fader, a.faderMin, a.faderMax) { v -> Hub.send("Fader") { it.setFaderBalance(v, a.balance) } }
             if (a.balanceOpen()) LevelSlider("Balance", a.balance, a.balanceMin, a.balanceMax) { v -> Hub.send("Balance") { it.setFaderBalance(a.fader, v) } }

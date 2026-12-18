@@ -183,6 +183,7 @@ class CarActivity : ComponentActivity() {
         current = WeakReference(this)
         if (!CarMode.active) CarMode.start(this, false, "car screen opened")
         CarBar.update(this)
+        PhoneListener.wake(this)
         PhoneListener.rescan()
     }
 
@@ -447,7 +448,7 @@ class CarActivity : ComponentActivity() {
 
         @JvmStatic
         fun finishIfOpen() {
-            current.get()?.let { if (!it.isFinishing) it.finish() }
+            current.get()?.let { if (!it.isFinishing) it.finishAndRemoveTask() }
         }
 
         /** The open car screen, for routing knob turns to it (null if not open). */

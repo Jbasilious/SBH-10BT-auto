@@ -347,7 +347,8 @@ public final class CrpSession {
         if (audio.hasBassBoost) sound.append("bass boost, ");
         if (audio.hasLoudness) sound.append("loudness, ");
         if (audio.hasSoundRetriever) sound.append("sound retriever, ");
-        info("Sound controls", !audio.audioMenu ? "none for the phone" : sound.length() == 0 ? "none listed" : sound.substring(0, sound.length() - 2));
+        info("Sound controls", sound.length() == 0 ? "none listed" : sound.substring(0, sound.length() - 2));
+        info("Sound menu / Sound FX", (audio.audioMenu ? "yes" : "no") + " / " + (audio.soundFx ? "yes" : "no"));
         info("Preset keys", tuner.presetKeys ? "yes" : "no");
         if (spec.data.length >= 4 && spec.u(3) > 0) maxChars = spec.u(3);
         info("Max text length", String.valueOf(maxChars));
@@ -383,9 +384,9 @@ public final class CrpSession {
             }
         }
         if (audio.parseStatus(status.data)) {
-            info("Sound settings", audio.enabled ? "open to the phone" : "closed");
+            info("Sound settings", (audio.enabled ? "menu open" : "menu closed") + ", Sound FX " + (audio.soundFxEnabled ? "open" : "closed"));
             listener.onStereoStateChanged();
-            if (audio.enabled && sessionStarted) listener.onAudioAvailable(this);
+            if ((audio.enabled || audio.soundFxEnabled) && sessionStarted) listener.onAudioAvailable(this);
         }
         if (source != currentSource) {
             currentSource = source;
@@ -503,10 +504,11 @@ public final class CrpSession {
      * sound settings to the phone. The replies arrive like notifications and update {@link #audio}.
      */
     public void requestAudioSettings() throws IOException, InterruptedException {
-        if (!isStarted() || !audio.enabled) return;
+        if (!isStarted() || !(audio.enabled || audio.soundFx || audio.hasEq)) return;
         send(Frame.of(0x10, 0x02, 0x81));                                   // AUDIO_SETTING_STATUS_REQUEST
         Thread.sleep(150);
         if (audio.hasEq) { send(Frame.of(0x34, 0x01, 0x80)); Thread.sleep(150); }
+        if (!audio.enabled) return;                                         // the rest needs the sound menu
         if (audio.hasFader || audio.hasBalance) { send(Frame.of(0x34, 0x01, 0x81)); Thread.sleep(150); }
         if (audio.hasSubwoofer) { send(Frame.of(0x34, 0x01, 0x82)); Thread.sleep(150); }
         if (audio.hasBassBoost) { send(Frame.of(0x34, 0x01, 0x89)); Thread.sleep(150); }

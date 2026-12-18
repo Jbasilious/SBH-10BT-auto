@@ -20,6 +20,8 @@ class FakeStereo implements Runnable {
 
     /** With sound: the spec lists sound controls and the status opens them to the phone. */
     volatile boolean sound;
+    /** Like an SPH: equalizer through Sound FX only, no sound menu for the phone. */
+    volatile boolean soundFxOnly;
     volatile int eq = 1, fader = 0, balance = 0, sub = 1, bass = 2, loudness = 1, retriever = 0;
     final int[] bands = {0, 1, 2, 3, 2, 1, 0, -1, -2, -1, 0, 1, 2};
     volatile long frequency = 98100;
@@ -83,7 +85,8 @@ class FakeStereo implements Runnable {
             int[] spec = new int[23];                // DATA[1..23]
             spec[1] = 1; spec[2] = 24; spec[3] = 0x81; spec[4] = 0x12;
             spec[7] = 0x01;                          // DATA[8] bit 0: preset keys
-            spec[11] = 0x02;                         // DATA[12] bit 1: sound settings for the phone
+            spec[11] = soundFxOnly ? 0 : 0x02;       // DATA[12] bit 1: sound settings for the phone
+            spec[12] = soundFxOnly ? 0x08 : 0;       // DATA[13] bit 3: Sound FX
             spec[13] = 0x0F;                         // DATA[14]: equalizer, fader, balance, subwoofer
             spec[14] = 0x30;                         // DATA[15]: bass boost, loudness
             spec[15] = 0x08;                         // DATA[16] bit 3: sound retriever
@@ -143,10 +146,11 @@ class FakeStereo implements Runnable {
     /** Device status; with sound, DATA[16] bit 1 opens the sound settings to the phone. */
     Frame status(int d0) {
         if (!sound) return Frame.of(0x11, 0x00, d0, 1, source, 0);
-        int[] p = new int[16];
+        int[] p = new int[17];
         p[0] = 1;
         p[1] = source;
-        p[15] = 0x02;
+        p[15] = soundFxOnly ? 0 : 0x02;            // DATA[16] bit 1: sound menu open
+        p[16] = soundFxOnly ? 0x08 : 0;            // DATA[17] bit 3: Sound FX open
         return Frame.of(0x11, 0x00, d0, p);
     }
 

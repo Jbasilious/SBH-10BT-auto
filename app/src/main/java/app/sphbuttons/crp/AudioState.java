@@ -13,8 +13,21 @@ public final class AudioState {
     public volatile boolean hasBassBoost, hasLoudness, hasSoundRetriever;
     public volatile int presetVariation;        // spec byte 18 bits 1-2: 0 other, 1 Brazil, 2 India
 
+    /** Sound FX (smartphone receivers such as the SPH-10BT): spec byte 13 bit 3. Smart Sync changes the EQ this way. */
+    public volatile boolean soundFx;
+
     // ---- whether the phone may change sound now (device status byte 16 bit 1)
     public volatile boolean enabled;
+    /** Sound FX open now (device status byte 17 bit 3, protocol 4). */
+    public volatile boolean soundFxEnabled;
+
+    /**
+     * The equalizer can be used: the stereo lists it, and either its sound menu or Sound FX is open.
+     * Smart Sync's Sound FX path (the SPH-10BT's) checks only the audio setting status, not the menu.
+     */
+    public boolean eqUsable() {
+        return hasEq && (enabled || soundFxEnabled || soundFx) && eqOpen();
+    }
 
     // ---- audio setting status: which settings are open right now (bits as in the spec bytes 14 and 15)
     volatile int statusA, statusB;
@@ -105,14 +118,17 @@ public final class AudioState {
             hasLoudness = bit(d[15], 5);
         }
         if (d.length > 16) hasSoundRetriever = bit(d[16], 3);
+        if (d.length > 13) soundFx = bit(d[13], 3);
         if (d.length > 18) presetVariation = ((d[18] & 0xFF) >> 1) & 0x03;
     }
 
     /** Device status byte 16 bit 1: the phone may read and change sound settings now. Returns true if that changed. */
     boolean parseStatus(byte[] d) {
         boolean now = audioMenu && d.length > 16 && bit(d[16], 1);
-        boolean changed = now != enabled;
+        boolean fx = soundFx && d.length > 17 && bit(d[17], 3);
+        boolean changed = now != enabled || fx != soundFxEnabled;
         enabled = now;
+        soundFxEnabled = fx;
         return changed;
     }
 

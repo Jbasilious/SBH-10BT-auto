@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!CrpService.running && hasBluetoothPermission() && autoStart()) CrpService.start(this)
+        PhoneListener.wake(this)
         app.sphbuttons.ui.AppState.bump()
     }
 
