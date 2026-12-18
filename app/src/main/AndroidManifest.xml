@@ -53,6 +53,7 @@
         <!-- To warn if Smart Sync is installed, since it answers the same stereo -->
         <package android:name="jp.pioneer.carsync" />
         <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.google.android.apps.bard" />
     </queries>
 
     <application

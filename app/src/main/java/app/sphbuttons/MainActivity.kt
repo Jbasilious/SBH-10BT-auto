@@ -629,6 +629,12 @@ fun MusicGroup() {
 @Composable
 fun VoiceGroup() = SettingsGroup("Voice", "Phone calls always use the stereo for both sound and microphone while the phone is connected to it. That's how Bluetooth calling works, so without a stereo mic, take calls on the phone.") {
     RadioRows("mic", "phone", listOf("phone" to "Phone's microphone", "stereo" to "Stereo's microphone (needs a mic plugged into the stereo)"))
+    val c = LocalContext.current
+    SectionTitle("Assistant for the mic buttons", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
+    RadioRows("assistant_app", "auto", listOf("auto" to "Automatic (the phone's own choice, as a Bluetooth headset's voice button)") +
+        Voice.assistantApps(c).map { it to appLabel(c, it) })
+    ListItem(headlineContent = { Text("Try it") }, colors = rowColors,
+        modifier = Modifier.clickable { AppLog.lastAction = Voice.assistant(c) })
 }
 
 @Composable
@@ -644,6 +650,23 @@ fun MessagesGroup() = SettingsGroup("Messages", "Works with texting and chat app
 fun ConnectionGroup() = SettingsGroup("Connection") {
     SwitchRow("Start automatically", "start_on_boot", true, "After a restart, and when the phone connects to the stereo")
     SwitchRow("Ask the stereo to connect if it doesn't by itself", "auto_nudge", true)
+    val c = LocalContext.current
+    ListItem(
+        headlineContent = { Text("Hide the \u201CWaiting for the stereo\u201D notification") },
+        supportingContent = { Text("Android requires it while the app listens. It's already silent and folded away; turn it off here and the app keeps working") },
+        colors = rowColors,
+        modifier = Modifier.clickable {
+            val i = if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, CrpService.CHANNEL)
+            else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${c.packageName}"))
+            try {
+                c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: android.content.ActivityNotFoundException) {
+                c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        },
+    )
     SwitchRow("Close the app when the stereo disconnects", "quit_on_disconnect", true,
         "When the car is switched off or Bluetooth is turned off. Off: wait a minute first. It still starts again when the stereo reconnects.")
 }

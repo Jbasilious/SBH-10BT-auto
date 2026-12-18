@@ -25,6 +25,7 @@ public final class Voice {
     private Voice() {}
 
     static final String GOOGLE_APP = "com.google.android.googlequicksearchbox";
+    static final String GEMINI_APP = "com.google.android.apps.bard";
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     public static boolean useStereoMic(Context c) {
@@ -40,15 +41,64 @@ public final class Voice {
         }
     }
 
+    /**
+     * Opens the voice assistant. Google Assistant was replaced by Gemini on phones in 2026, so the old
+     * "Google app voice command" may do nothing. In order:
+     * 1. the app chosen in settings, if any;
+     * 2. the voice command, as a Bluetooth headset's voice button sends it (the phone's own choice);
+     * 3. the system assist action; 4. the Gemini app; 5. the Google app's voice command.
+     * If nothing can be opened, the user is told on screen.
+     */
     public static String assistant(Context c) {
         prepareMic(c);
-        Intent g = new Intent(Intent.ACTION_VOICE_COMMAND);
-        g.setPackage(GOOGLE_APP);
         String mic = useStereoMic(c) ? "stereo mic" : "phone mic";
-        if (g.resolveActivity(c.getPackageManager()) != null) return Actions.start(c, g, "Google Assistant (" + mic + ")");
-        Intent assist = new Intent(Intent.ACTION_ASSIST);
-        if (assist.resolveActivity(c.getPackageManager()) != null) return Actions.start(c, assist, "default assistant (" + mic + ")");
-        return Actions.start(c, new Intent(Intent.ACTION_VOICE_COMMAND), "voice assistant (" + mic + ")");
+        android.content.pm.PackageManager pm = c.getPackageManager();
+        String chosen = Actions.prefs(c).getString("assistant_app", "auto");
+        java.util.List<Intent> tries = new java.util.ArrayList<>();
+        if (chosen != null && !"auto".equals(chosen)) tries.addAll(intentsFor(c, chosen));
+        tries.add(new Intent(Intent.ACTION_VOICE_COMMAND));
+        tries.add(new Intent(Intent.ACTION_ASSIST));
+        Intent gemini = pm.getLaunchIntentForPackage(GEMINI_APP);
+        if (gemini != null) tries.add(gemini);
+        tries.add(new Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GOOGLE_APP));
+        for (Intent i : tries) {
+            android.content.pm.ResolveInfo ri = pm.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri == null || ri.activityInfo == null) continue;
+            String who = ri.activityInfo.packageName;
+            boolean chooser = "android".equals(who) || who.endsWith(".resolver") || ri.activityInfo.name.contains("Resolver");
+            if (!chooser) i.setComponent(new android.content.ComponentName(who, ri.activityInfo.name));
+            String r = Actions.start(c, i, "assistant: " + (chooser ? "asking which app" : who) + " (" + mic + ")");
+            if (!r.startsWith("no app")) {
+                AppLog.add("Assistant: " + i.getAction() + " -> " + (chooser ? "chooser" : who + "/" + ri.activityInfo.name));
+                return r;
+            }
+        }
+        main.post(() -> android.widget.Toast.makeText(c.getApplicationContext(),
+                "No voice assistant could be opened. Pick one in SPH Buttons settings > Voice.", android.widget.Toast.LENGTH_LONG).show());
+        return "no voice assistant found";
+    }
+
+    /** Ways to open a chosen assistant app, best first. */
+    static java.util.List<Intent> intentsFor(Context c, String pkg) {
+        java.util.List<Intent> out = new java.util.ArrayList<>();
+        out.add(new Intent(Intent.ACTION_VOICE_COMMAND).setPackage(pkg));
+        out.add(new Intent(Intent.ACTION_ASSIST).setPackage(pkg));
+        Intent launch = c.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch != null) out.add(launch);
+        return out;
+    }
+
+    /** Installed apps that can act as a voice assistant, for the settings list. */
+    public static java.util.List<String> assistantApps(Context c) {
+        android.content.pm.PackageManager pm = c.getPackageManager();
+        java.util.LinkedHashSet<String> pkgs = new java.util.LinkedHashSet<>();
+        if (pm.getLaunchIntentForPackage(GEMINI_APP) != null) pkgs.add(GEMINI_APP);
+        for (String action : new String[]{Intent.ACTION_VOICE_COMMAND, Intent.ACTION_ASSIST}) {
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(new Intent(action), 0)) {
+                if (!ri.activityInfo.packageName.equals(c.getPackageName())) pkgs.add(ri.activityInfo.packageName);
+            }
+        }
+        return new java.util.ArrayList<>(pkgs);
     }
 
     /** Releases any Bluetooth voice link this phone holds open, so apps fall back to the phone's mic. */

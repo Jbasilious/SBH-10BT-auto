@@ -165,11 +165,6 @@ class CarActivity : ComponentActivity() {
     private fun handle(i: Intent?) {
         if (i == null) return
         i.getStringExtra(EXTRA_PANEL)?.let { show(it) }
-        if (i.getBooleanExtra(EXTRA_SPLIT, false)) {
-            i.removeExtra(EXTRA_SPLIT)
-            // from a stereo button: wait until the car screen is on screen, then split
-            window.decorView.postDelayed({ if (!isFinishing) AppLog.lastAction = startSplit() }, 700)
-        }
         i.getStringExtra(EXTRA_REPLY)?.let { key ->
             i.removeExtra(EXTRA_REPLY)
             Conversations.find(key)?.let { c -> window.decorView.post { startReply(c) } }
@@ -206,62 +201,6 @@ class CarActivity : ComponentActivity() {
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         refreshWindowMode()
-        if (isInMultiWindowMode && splitMusic != null) {
-            window.decorView.removeCallbacks(splitGaveUp)
-            window.decorView.postDelayed({ musicInMyHalf() }, 300)
-        }
-    }
-
-    // ------------------------------------------------------------------ Map + music
-
-    private var splitMusic: String? = null
-
-    private val splitGaveUp = Runnable {
-        if (splitMusic == null) return@Runnable
-        splitMusic = null
-        AppLog.add("Split screen: Android didn't start it (the navigation app may not allow it)")
-        Toast.makeText(applicationContext, "Android didn't open split screen", Toast.LENGTH_LONG).show()
-    }
-
-    /**
-     * Map + music. Android starts split screen only for the app on screen, so: the car screen opens
-     * the navigation app beside itself, and once Android reports the split, it opens the music app
-     * in its own half. If no split comes, the music app is not opened over the map.
-     */
-    fun startSplit(): String {
-        val p = Actions.prefs(this)
-        val nav = p.getString("nav_package", Actions.MAPS) ?: Actions.MAPS
-        val music = MediaBridge.chosenApp(this)
-        val navIntent = packageManager.getLaunchIntentForPackage(nav) ?: return "$nav is not installed"
-        if (packageManager.getLaunchIntentForPackage(music) == null) return "$music is not installed"
-        splitMusic = music
-        try {
-            startActivity(navIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
-        } catch (e: RuntimeException) {
-            splitMusic = null
-            return "couldn't open $nav: ${e.message}"
-        }
-        if (isInMultiWindowMode) {
-            // already in split screen: the map took the other half; the music app takes this one
-            window.decorView.postDelayed({ musicInMyHalf() }, 300)
-        } else {
-            window.decorView.removeCallbacks(splitGaveUp)
-            window.decorView.postDelayed(splitGaveUp, SPLIT_WAIT_MS)
-        }
-        AppLog.add("Split screen: opening $nav beside the car screen, then $music")
-        return "opening $nav and $music side by side"
-    }
-
-    private fun musicInMyHalf() {
-        val music = splitMusic ?: return
-        splitMusic = null
-        val i = packageManager.getLaunchIntentForPackage(music) ?: return
-        try {
-            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            AppLog.add("Split screen: opened $music")
-        } catch (e: RuntimeException) {
-            AppLog.add("Split screen: couldn't open $music: ${e.message}")
-        }
     }
 
     /** In split screen only the button bar is shown: a rail beside the app, or a bar above or below it. */
@@ -471,9 +410,6 @@ class CarActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PANEL = "panel"
         const val EXTRA_REPLY = "reply_key"
-        const val EXTRA_SPLIT = "split"
-        /** How long to wait for Android to start split screen before giving up. */
-        const val SPLIT_WAIT_MS = 2500L
         const val HOME = "home"
         const val MEDIA = "media"
         const val PHONE = "phone"
@@ -492,18 +428,6 @@ class CarActivity : ComponentActivity() {
             if (panel != null) i.putExtra(EXTRA_PANEL, panel)
             try {
                 c.startActivity(i)
-            } catch (e: RuntimeException) {
-                AppLog.add("Car screen could not open: ${e.message}")
-            }
-        }
-
-        /** Opens the car screen, which then puts the map and music side by side. */
-        @JvmStatic
-        fun openForSplit(c: Context) {
-            try {
-                c.startActivity(Intent(c, CarActivity::class.java).addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                    .putExtra(EXTRA_SPLIT, true))
             } catch (e: RuntimeException) {
                 AppLog.add("Car screen could not open: ${e.message}")
             }
@@ -649,7 +573,6 @@ private val DESTS = listOf(
     Dest(CarActivity.HOME, R.drawable.ic_home, "Home"),
     Dest("nav", R.drawable.ic_navigation, "Navigate"),
     Dest(CarActivity.MEDIA, R.drawable.ic_music_note, "Music"),
-    Dest("split", R.drawable.ic_splitscreen, "Map + music"),
     Dest(CarActivity.PHONE, R.drawable.ic_phone, "Phone"),
     Dest(CarActivity.MESSAGES, R.drawable.ic_chat, "Messages"),
     Dest(CarActivity.APPS, R.drawable.ic_apps, "Apps"),
@@ -658,7 +581,6 @@ private val DESTS = listOf(
 private fun go(a: CarActivity, id: String) {
     when (id) {
         "nav" -> AppLog.lastAction = Actions.perform(a, "open_nav_app")
-        "split" -> AppLog.lastAction = Actions.perform(a, "split_nav_music")
         else -> a.show(id)
     }
 }

@@ -230,6 +230,16 @@ public class AppFlowTest {
     }
 
     @Test
+    public void waitingNotificationIsQuiet() throws Exception {
+        NotificationManager nm = app.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("status", "old", NotificationManager.IMPORTANCE_LOW));
+        service = Robolectric.buildService(CrpService.class).create().startCommand(0, 1);
+        NotificationChannel ch = nm.getNotificationChannel(CrpService.CHANNEL);
+        assertEquals("no icon, no sound, folded away", NotificationManager.IMPORTANCE_MIN, ch.getImportance());
+        assertEquals("the old, louder channel is gone", null, nm.getNotificationChannel("status"));
+    }
+
+    @Test
     public void stereoConnectsAndIsRemembered() throws Exception {
         connectStereo();
         assertEquals("00:11:22:33:44:55", Actions.prefs(app).getString("stereo_address", ""));
@@ -262,7 +272,7 @@ public class AppFlowTest {
         stereo.press(6, false); // Voice
         i = nextActivity();
         assertEquals(Intent.ACTION_VOICE_COMMAND, i.getAction());
-        assertEquals(GOOGLE, i.getPackage());
+        assertEquals(GOOGLE, i.getComponent().getPackageName());
         // the action text is written just after the app opens, on the stereo's thread
         waitFor("voice action logged", () -> AppLog.lastAction.contains("phone mic"));
     }

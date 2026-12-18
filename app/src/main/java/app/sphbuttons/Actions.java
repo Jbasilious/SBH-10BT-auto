@@ -19,14 +19,12 @@ public final class Actions {
             "open_nav_app", "navigate_home", "open_music_app", "open_messages",
             "read_latest_message", "reply_latest_message", "open_dialer", "call_favorite", "voice_assistant",
             "play_pause", "play", "pause", "next", "previous", "fast_forward", "rewind", "go_home", "open_custom_app",
-            "split_nav_music",
     };
     public static final String[] LABELS = {
             "Do nothing", "Car screen", "Car screen: music", "Car screen: phone", "Car screen: messages",
             "Open navigation app", "Navigate to home address", "Open music app", "Open messages",
             "Read latest message aloud", "Reply to latest message by voice", "Open phone app", "Call favorite number", "Google Assistant",
             "Play / pause", "Play", "Pause", "Next track", "Previous track", "Fast forward", "Rewind", "Go to home screen", "Open custom app",
-            "Map + music side by side",
     };
 
     static final String MAPS = "com.google.android.apps.maps";
@@ -111,8 +109,6 @@ public final class Actions {
                     return navigateHome(c, p);
                 case "open_music_app":
                     return launch(c, p.getString("music_package", "com.spotify.music"));
-                case "split_nav_music":
-                    return splitNavMusic(c, p);
                 case "open_messages":
                     return openMessages(c);
                 case "play_pause":
@@ -192,17 +188,6 @@ public final class Actions {
         if (pkg != null && c.getPackageManager().getLaunchIntentForPackage(pkg) != null) return launch(c, pkg);
         Intent i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING);
         return start(c, i, "messages");
-    }
-
-    /**
-     * The navigation app and the music app side by side. Android only starts split screen for the app
-     * on screen, so the car screen does it (opening it first if needed): see CarActivity.startSplit.
-     */
-    private static String splitNavMusic(Context c, SharedPreferences p) {
-        CarActivity a = CarActivity.visibleInstance();
-        if (a != null) return a.startSplit();
-        CarActivity.openForSplit(c);
-        return "opening the car screen to start split screen";
     }
 
     static String launch(Context c, String pkg) {

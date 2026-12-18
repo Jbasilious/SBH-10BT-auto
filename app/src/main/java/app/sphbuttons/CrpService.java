@@ -44,7 +44,12 @@ public class CrpService extends Service {
     static final String ACTION_NUDGE = "app.sphbuttons.NUDGE";
     static final String ACTION_STEREO_SEEN = "app.sphbuttons.STEREO_SEEN";
     static final String EXTRA_ADDRESS = "address";
-    private static final String CHANNEL = "status";
+    /**
+     * Minimum importance: no sound, no status bar icon, folded at the bottom of the notification shade.
+     * (A channel's importance can't be lowered once created, hence a new id; "status" was the old one.)
+     */
+    static final String CHANNEL = "listener";
+    private String lastNotified = "";
 
     public static volatile boolean running;
     /** "Test stereo over Wi-Fi": on only until the service stops; never saved. */
@@ -98,7 +103,11 @@ public class CrpService extends Service {
         super.onCreate();
         AppLog.init(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Connection status", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Waiting for the stereo", NotificationManager.IMPORTANCE_MIN);
+        ch.setDescription("Android requires this while the app listens for the stereo. Turn it off if you like: the app keeps working.");
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+        nm.deleteNotificationChannel("status");
         IntentFilter f = new IntentFilter();
         f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
         f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
@@ -515,16 +524,20 @@ public class CrpService extends Service {
         if (s.equals(AppLog.state)) return;
         AppLog.state = s;
         AppLog.notifyWatchers();
-        if (running) getSystemService(NotificationManager.class).notify(1, notification(s));
+        // only when the text changes, so the notification isn't re-posted for nothing
+        if (running && !s.equals(lastNotified)) getSystemService(NotificationManager.class).notify(1, notification(s));
     }
 
     private Notification notification(String text) {
+        lastNotified = text;
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_car)
-                .setContentTitle("SPH Buttons")
-                .setContentText(text)
+                .setContentTitle(text)
                 .setContentIntent(open)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
                 .setOngoing(true)
                 .build();
     }
