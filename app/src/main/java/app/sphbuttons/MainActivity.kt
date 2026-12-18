@@ -390,6 +390,14 @@ fun SettingsScreen(a: MainActivity, initialCrash: String?) {
                 "car" -> item { CarScreenGroup(a) }
                 "apps" -> item { AppsGroup(a) { label, key -> appPickerFor = label to key } }
                 "music" -> item { MusicGroup() }
+                "sound" -> item {
+                    SettingsGroup("Sound", "Changes the stereo's own settings, as Smart Sync did. Only what this stereo offers is shown.") {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            VolumeControls()
+                            SoundControls()
+                        }
+                    }
+                }
                 "voice" -> item { VoiceGroup() }
                 "messages" -> item { MessagesGroup() }
                 "buttons" -> {
@@ -457,6 +465,7 @@ val SETTINGS_PAGES = listOf(
     SettingsPage("car", "Car screen", R.drawable.ic_home, "Opening it, car bar, lock screen, colors"),
     SettingsPage("apps", "Your apps", R.drawable.ic_apps, "Navigation, music, custom app, home address, favorite"),
     SettingsPage("music", "Music", R.drawable.ic_music_note, "Which app is followed, stereo source"),
+    SettingsPage("sound", "Stereo sound", R.drawable.ic_tune, "Equalizer, fader and balance, loudness, volume"),
     SettingsPage("voice", "Voice", R.drawable.ic_mic, "Microphone and assistant"),
     SettingsPage("messages", "Messages", R.drawable.ic_chat, "Alerts, reading aloud, auto-reply"),
     SettingsPage("buttons", "Stereo buttons", R.drawable.ic_dialpad, "What each button does"),

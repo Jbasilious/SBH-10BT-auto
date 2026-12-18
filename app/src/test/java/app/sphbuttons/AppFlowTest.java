@@ -37,7 +37,9 @@ import org.robolectric.shadows.ShadowTelephony;
 
 import java.util.function.BooleanSupplier;
 
+import app.sphbuttons.crp.AudioState;
 import app.sphbuttons.crp.CrpSession;
+import app.sphbuttons.crp.TunerState;
 import app.sphbuttons.crp.Frame;
 import app.sphbuttons.ui.AppState;
 
@@ -54,6 +56,7 @@ public class AppFlowTest {
     private static final String GOOGLE = "com.google.android.googlequicksearchbox";
 
     private Application app;
+    private boolean withSound;
     private ServiceController<CrpService> service;
     private FakeStereo stereo;
 
@@ -118,6 +121,7 @@ public class AppFlowTest {
         shadowOf(dev).setName("SPH-10BT");
         BluetoothSocket sock = shadowOf(CrpService.listening).deviceConnected(dev);
         stereo = new FakeStereo(shadowOf(sock).getOutputStreamSink(), shadowOf(sock).getInputStreamFeeder());
+        stereo.sound = withSound;
         Thread t = new Thread(stereo, "fake-stereo");
         t.setDaemon(true);
         t.start();
@@ -238,6 +242,67 @@ public class AppFlowTest {
         NotificationChannel ch = nm.getNotificationChannel(CrpService.CHANNEL);
         assertEquals("no icon, no sound, folded away", NotificationManager.IMPORTANCE_MIN, ch.getImportance());
         assertEquals("the old, louder channel is gone", null, nm.getNotificationChannel("status"));
+    }
+
+    @Test
+    public void soundSettingsAreReadAndChanged() throws Exception {
+        withSound = true;
+        connectStereo();
+        AudioState a = Hub.session.audio;
+        assertTrue("sound open to the phone", a.enabled);
+        waitFor("equalizer read", () -> a.eqType == 1 && a.eqBands != null);
+        waitFor("everything read", () -> a.fader == 0 && a.balance == 0 && a.subwoofer == 1 && a.bassBoost == 2
+                && a.loudness == 1 && a.soundRetriever == 0);
+        assertTrue(a.eqOpen() && a.faderOpen() && a.balanceOpen() && a.bassBoostOpen() && a.loudnessOpen());
+        assertEquals(6, a.eqMax);
+        assertEquals(-6, a.eqMin);
+        assertEquals(-1, a.eqBands[7]);
+        assertTrue(AppLog.info.toString(), AppLog.info.toString().contains("Sound controls: equalizer, fader, balance, subwoofer, bass boost, loudness, sound retriever"));
+
+        Hub.send("test", s -> s.setEqualizer(AudioState.EQ_CUSTOM1));
+        waitFor("custom 1 picked on the stereo", () -> stereo.eq == 11);
+        int[] mine = {6, 5, 4, 3, 2, 1, 0, -1, -2, -3, -4, -5, -6};
+        Hub.send("test", s -> s.setCustomEqualizer(AudioState.EQ_CUSTOM1, mine));
+        waitFor("bands on the stereo", () -> stereo.bands[0] == 6 && stereo.bands[12] == -6);
+        Hub.send("test", s -> s.setFaderBalance(-3, 4));
+        waitFor("fader/balance", () -> stereo.fader == -3 && stereo.balance == 4);
+        Hub.send("test", s -> s.setLoudness(3));
+        Hub.send("test", s -> s.setBassBoost(5));
+        Hub.send("test", s -> s.setSubwoofer(false));
+        Hub.send("test", s -> s.setSoundRetriever(2));
+        waitFor("the rest", () -> stereo.loudness == 3 && stereo.bass == 5 && stereo.sub == 0 && stereo.retriever == 2);
+        // the stereo's notifications come back and update the app
+        waitFor("app updated", () -> a.loudness == 3 && a.bassBoost == 5 && a.subwoofer == 0 && a.soundRetriever == 2
+                && a.fader == -3 && a.balance == 4 && a.eqBands[0] == 6);
+    }
+
+    @Test
+    public void stereoWithoutSoundForThePhoneSaysSo() throws Exception {
+        connectStereo();
+        assertTrue(AppLog.info.toString().contains("Sound controls: none for the phone"));
+        assertTrue(!Hub.session.audio.enabled);
+        assertTrue(!stereo.saw(0x34, 0x01, 0x80));
+    }
+
+    @Test
+    public void radioIsShownAndTuned() throws Exception {
+        withSound = true;
+        connectStereo();
+        TunerState t = Hub.session.tuner;
+        assertTrue(t.presetKeys);
+        Hub.send("test", s -> s.switchSource(CrpSession.SOURCE_RADIO));
+        waitFor("radio info", () -> "98.1 MHz".equals(t.frequencyText()) && "KQED".equals(t.station) && t.signal == 4);
+        assertEquals("FM1", TunerState.bandName(t.band));
+        assertEquals("Morning Edition", t.title);
+        Hub.send("test", s -> s.control(TunerState.SEEK_UP));
+        waitFor("seek", () -> "98.5 MHz".equals(t.frequencyText()));
+        Hub.send("test", s -> s.control(TunerState.MANUAL_DOWN));
+        waitFor("tune down", () -> "98.4 MHz".equals(t.frequencyText()));
+        Hub.send("test", s -> s.control(TunerState.presetKey(3)));
+        waitFor("preset 3", () -> "94.1 MHz".equals(t.frequencyText()));
+        Hub.send("test", s -> s.control(TunerState.BAND));
+        waitFor("band", () -> "FM2".equals(TunerState.bandName(t.band)));
+        assertTrue("the stereo's key command", stereo.saw(0x20, 0x00, 0x00));
     }
 
     @Test

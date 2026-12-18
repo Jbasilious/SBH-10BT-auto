@@ -414,6 +414,7 @@ class CarActivity : ComponentActivity() {
         const val MEDIA = "media"
         const val PHONE = "phone"
         const val MESSAGES = "messages"
+        const val STEREO = "stereo"
         const val APPS = "apps"
 
         @JvmField
@@ -535,6 +536,7 @@ private fun Panel(a: CarActivity, landscape: Boolean) {
         CarActivity.PHONE -> PhonePanel(a, landscape)
         CarActivity.MESSAGES -> MessagesPanel(a)
         CarActivity.APPS -> AppsPanel(a, landscape)
+        CarActivity.STEREO -> StereoPanel()
         else -> HomePanel(a, landscape)
     }
 }
@@ -573,6 +575,7 @@ private val DESTS = listOf(
     Dest(CarActivity.HOME, R.drawable.ic_home, "Home"),
     Dest("nav", R.drawable.ic_navigation, "Navigate"),
     Dest(CarActivity.MEDIA, R.drawable.ic_music_note, "Music"),
+    Dest(CarActivity.STEREO, R.drawable.ic_radio, "Stereo"),
     Dest(CarActivity.PHONE, R.drawable.ic_phone, "Phone"),
     Dest(CarActivity.MESSAGES, R.drawable.ic_chat, "Messages"),
     Dest(CarActivity.APPS, R.drawable.ic_apps, "Apps"),
@@ -908,6 +911,37 @@ private fun AppTile(a: CarActivity, pkg: String, selected: Boolean = false, modi
     }
 }
 
+// ------------------------------------------------------------------------------------------------ stereo panel
+
+/** The stereo itself: source, volume, radio, and sound settings (decoded from Smart Sync). */
+@Composable
+private fun StereoPanel() {
+    observeApp()
+    Scrolling {
+        if (!Hub.connected()) {
+            CarCard {
+                CardHeader(R.drawable.ic_radio, "Stereo")
+                Text("Not connected to the stereo", style = MaterialTheme.typography.headlineSmall)
+            }
+            return@Scrolling
+        }
+        CarCard {
+            CardHeader(R.drawable.ic_radio, "Source")
+            SourceChips()
+            Spacer(Modifier.height(12.dp))
+            VolumeControls()
+        }
+        CarCard {
+            CardHeader(R.drawable.ic_radio, "Radio")
+            RadioControls()
+        }
+        CarCard {
+            CardHeader(R.drawable.ic_tune, "Sound")
+            SoundControls()
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ phone panel
 
 @Composable
@@ -1188,6 +1222,7 @@ private fun panelTitle(p: String) = when (p) {
     CarActivity.PHONE -> "Phone"
     CarActivity.MESSAGES -> "Messages"
     CarActivity.APPS -> "Apps"
+    CarActivity.STEREO -> "Stereo"
     else -> ""
 }
 

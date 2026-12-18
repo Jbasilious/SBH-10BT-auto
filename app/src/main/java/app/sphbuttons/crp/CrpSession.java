@@ -33,7 +33,19 @@ public final class CrpSession {
 
         /** The handshake finished; commands can be sent now. */
         default void onSessionStarted(CrpSession session) {}
+
+        /** Sound settings or the radio changed (see {@link CrpSession#audio}, {@link CrpSession#tuner}). */
+        default void onStereoStateChanged() {}
+
+        /** The stereo now lets the phone read and change its sound settings: request them. */
+        default void onAudioAvailable(CrpSession session) {}
     }
+
+    /** The stereo's sound settings, when it reports them. */
+    public final AudioState audio = new AudioState();
+    /** The stereo's radio, while the source is the tuner. */
+    public final TunerState tuner = new TunerState();
+    private volatile int volume = -1, maxVolume = -1;
 
     /** Source codes used by the stereo. */
     public static final int SOURCE_RADIO = 0, SOURCE_USB = 5, SOURCE_AUX = 6, SOURCE_BT_AUDIO = 7,
@@ -285,6 +297,7 @@ public final class CrpSession {
             responses.offer(f);
             return;
         }
+        if (audio.handle(f) | tuner.handle(f)) listener.onStereoStateChanged();
         Integer ack = PacketNames.ACKS.get(f.key());
         if (ack != null) {
             int aid = (ack >> 16) & 0xFF, atype = (ack >> 8) & 0xFF, ad0 = ack & 0xFF;
@@ -324,6 +337,18 @@ public final class CrpSession {
     // ---------------------------------------------------------------- stereo state
 
     private void parseSpec(Frame spec) {
+        audio.parseSpec(spec.data);
+        tuner.parseSpec(spec.data);
+        StringBuilder sound = new StringBuilder();
+        if (audio.hasEq) sound.append("equalizer, ");
+        if (audio.hasFader) sound.append("fader, ");
+        if (audio.hasBalance) sound.append("balance, ");
+        if (audio.hasSubwoofer) sound.append("subwoofer, ");
+        if (audio.hasBassBoost) sound.append("bass boost, ");
+        if (audio.hasLoudness) sound.append("loudness, ");
+        if (audio.hasSoundRetriever) sound.append("sound retriever, ");
+        info("Sound controls", !audio.audioMenu ? "none for the phone" : sound.length() == 0 ? "none listed" : sound.substring(0, sound.length() - 2));
+        info("Preset keys", tuner.presetKeys ? "yes" : "no");
         if (spec.data.length >= 4 && spec.u(3) > 0) maxChars = spec.u(3);
         info("Max text length", String.valueOf(maxChars));
         if (spec.data.length >= 6) {
@@ -348,7 +373,20 @@ public final class CrpSession {
     private void parseStatus(Frame status) {
         if (status.data.length < 3) return;
         int source = status.u(2);
-        if (status.data.length >= 26) info("Volume", status.u(24) + " of " + status.u(23));
+        if (status.data.length >= 26) {
+            int v = status.u(24), m = status.u(23);
+            if (v != volume || m != maxVolume) {
+                volume = v;
+                maxVolume = m;
+                info("Volume", v + " of " + m);
+                listener.onStereoStateChanged();
+            }
+        }
+        if (audio.parseStatus(status.data)) {
+            info("Sound settings", audio.enabled ? "open to the phone" : "closed");
+            listener.onStereoStateChanged();
+            if (audio.enabled && sessionStarted) listener.onAudioAvailable(this);
+        }
         if (source != currentSource) {
             currentSource = source;
             info("Source", sourceName(source));
@@ -358,6 +396,19 @@ public final class CrpSession {
 
     public int currentSource() {
         return currentSource;
+    }
+
+    /** The stereo's volume and its maximum (protocol 4.1), or -1 if not reported. */
+    public int volume() {
+        return volume;
+    }
+
+    public int maxVolume() {
+        return maxVolume;
+    }
+
+    public boolean atLeastVersion(int maj, int min) {
+        return atLeast(maj, min);
     }
 
     public java.util.List<Integer> supportedSources() {
@@ -429,6 +480,88 @@ public final class CrpSession {
         if (!start && currentSource != SOURCE_TTS) return true;
         send(Frame.of(0x20, 0x00, 0x03, start ? 1 : 0));
         return true;
+    }
+
+    // ---------------------------------------------------------------- stereo keys, sound and radio
+
+    /** Presses one of the stereo's keys (DEVICE_CONTROL_COMMAND; codes in {@link TunerState}). */
+    public void control(int code) throws IOException {
+        if (!isStarted()) return;
+        send(Frame.of(0x20, 0x00, 0x00, code));
+    }
+
+    /** Sets the volume directly (protocol 4.1). */
+    public boolean setVolume(int v) throws IOException {
+        if (!isStarted() || !atLeast(4, 1)) return false;
+        send(Frame.of(0x20, 0x00, 0x0B, Math.max(0, v)));
+        volume = v;
+        return true;
+    }
+
+    /**
+     * Asks for every sound setting the stereo has, as Smart Sync does when the stereo opens its
+     * sound settings to the phone. The replies arrive like notifications and update {@link #audio}.
+     */
+    public void requestAudioSettings() throws IOException, InterruptedException {
+        if (!isStarted() || !audio.enabled) return;
+        send(Frame.of(0x10, 0x02, 0x81));                                   // AUDIO_SETTING_STATUS_REQUEST
+        Thread.sleep(150);
+        if (audio.hasEq) { send(Frame.of(0x34, 0x01, 0x80)); Thread.sleep(150); }
+        if (audio.hasFader || audio.hasBalance) { send(Frame.of(0x34, 0x01, 0x81)); Thread.sleep(150); }
+        if (audio.hasSubwoofer) { send(Frame.of(0x34, 0x01, 0x82)); Thread.sleep(150); }
+        if (audio.hasBassBoost) { send(Frame.of(0x34, 0x01, 0x89)); Thread.sleep(150); }
+        if (audio.hasLoudness) { send(Frame.of(0x34, 0x01, 0x8A)); Thread.sleep(150); }
+        if (audio.hasSoundRetriever && v4()) send(Frame.of(0x34, 0x01, 0x92));
+    }
+
+    /** Picks an equalizer preset (codes in {@link AudioState}). */
+    public void setEqualizer(int eq) throws IOException {
+        if (!isStarted()) return;
+        send(Frame.of(0x22, 0x01, 0x00, eq));
+        audio.eqType = eq;
+    }
+
+    /** Adjusts a custom equalizer's 13 bands (custom 1 or 2). */
+    public void setCustomEqualizer(int eq, int[] bands) throws IOException {
+        if (!isStarted() || bands.length != 13 || !AudioState.isCustom(eq)) return;
+        int[] payload = new int[14];
+        payload[0] = eq == AudioState.EQ_CUSTOM2 ? 1 : 0;
+        for (int i = 0; i < 13; i++) payload[1 + i] = bands[i] & 0xFF;
+        send(Frame.of(0x22, 0x01, 0x01, payload));
+        audio.eqBands = bands.clone();
+    }
+
+    public void setFaderBalance(int fader, int balance) throws IOException {
+        if (!isStarted()) return;
+        send(Frame.of(0x22, 0x01, 0x02, fader & 0xFF, balance & 0xFF));
+        audio.fader = fader;
+        audio.balance = balance;
+    }
+
+    public void setSubwoofer(boolean on) throws IOException {
+        if (!isStarted()) return;
+        send(Frame.of(0x22, 0x01, 0x03, on ? 1 : 0));
+        audio.subwoofer = on ? 1 : 0;
+    }
+
+    public void setBassBoost(int level) throws IOException {
+        if (!isStarted()) return;
+        send(Frame.of(0x22, 0x01, 0x0F, level));
+        audio.bassBoost = level;
+    }
+
+    /** 0 off, 1 low, 2 mid, 3 high. */
+    public void setLoudness(int level) throws IOException {
+        if (!isStarted()) return;
+        send(Frame.of(0x22, 0x01, 0x10, level));
+        audio.loudness = level;
+    }
+
+    /** 0 off, 1 mode 1, 2 mode 2 (protocol 4). */
+    public void setSoundRetriever(int mode) throws IOException {
+        if (!isStarted() || !v4()) return;
+        send(Frame.of(0x22, 0x01, 0x24, mode));
+        audio.soundRetriever = mode;
     }
 
     /** Switches the stereo's source. */

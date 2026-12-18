@@ -18,6 +18,13 @@ class FakeStereo implements Runnable {
     volatile boolean sessionStarted;
     volatile int source = 7;
 
+    /** With sound: the spec lists sound controls and the status opens them to the phone. */
+    volatile boolean sound;
+    volatile int eq = 1, fader = 0, balance = 0, sub = 1, bass = 2, loudness = 1, retriever = 0;
+    final int[] bands = {0, 1, 2, 3, 2, 1, 0, -1, -2, -1, 0, 1, 2};
+    volatile long frequency = 98100;
+    volatile int band = 1;
+
     FakeStereo(InputStream fromPhone, OutputStream toPhone) {
         in = fromPhone;
         out = toPhone;
@@ -71,8 +78,19 @@ class FakeStereo implements Runnable {
             if (type == 0x20) sessionStarted = true;
             return;
         }
-        if (id == 0x02 && type == 0x00 && d0 == 0x80) { send(Frame.of(0x03, 0x00, 0xE0, 0, 1, 24, 0x81, 0x12, 0, 0)); return; }
-        if (id == 0x10 && type == 0x00 && d0 == 0x80) { send(Frame.of(0x11, 0x00, 0xE0, 1, source, 0)); return; }
+        if (id == 0x02 && type == 0x00 && d0 == 0x80) {
+            if (!sound) { send(Frame.of(0x03, 0x00, 0xE0, 0, 1, 24, 0x81, 0x12, 0, 0)); return; }
+            int[] spec = new int[23];                // DATA[1..23]
+            spec[1] = 1; spec[2] = 24; spec[3] = 0x81; spec[4] = 0x12;
+            spec[7] = 0x01;                          // DATA[8] bit 0: preset keys
+            spec[11] = 0x02;                         // DATA[12] bit 1: sound settings for the phone
+            spec[13] = 0x0F;                         // DATA[14]: equalizer, fader, balance, subwoofer
+            spec[14] = 0x30;                         // DATA[15]: bass boost, loudness
+            spec[15] = 0x08;                         // DATA[16] bit 3: sound retriever
+            send(Frame.of(0x03, 0x00, 0xE0, spec));
+            return;
+        }
+        if (id == 0x10 && type == 0x00 && d0 == 0x80) { send(status(0xE0)); return; }
         if (id == 0x02 && type == 0x01 && d0 == 0x80) {
             byte[] name = "SPH-10BT".getBytes("US-ASCII");
             byte[] p = new byte[2 + name.length + 1];
@@ -87,13 +105,95 @@ class FakeStereo implements Runnable {
         if (id == 0x12 && d0 == 0x00) { send(Frame.of(0x13, 0x00, 0xC0, 1)); return; }
         if (id == 0x20 && type == 0x00 && d0 == 0x01) { // source switch
             source = f.u(1);
-            send(Frame.of(0x11, 0x00, 0x00, 1, source, 0));
+            send(status(0x00));
+            if (source == 0) radio(true);
+            return;
+        }
+        if (id == 0x20 && type == 0x00 && d0 == 0x00 && source == 0) { // the stereo's keys, on the radio
+            int k = f.u(1);
+            if (k == 4) frequency += 100;              // tune up
+            else if (k == 5) frequency -= 100;         // tune down
+            else if (k == 128) frequency += 400;       // seek
+            else if (k >= 64 && k <= 69) frequency = 88100 + (k - 63) * 2000L;
+            else if (k == 0) band = band == 1 ? 2 : band == 2 ? 3 : 1;
+            radio(true);
+            return;
+        }
+        if (id == 0x10 && type == 0x02 && d0 == 0x81) { send(Frame.of(0x11, 0x02, 0xE1, 0x0F, 0x30, 0x08, 0, 0)); return; }
+        if (id == 0x34 && type == 0x01) { soundInfo(d0 & 0x1F, 0xE0); return; }
+        if (id == 0x22 && type == 0x01) {
+            switch (d0) {
+                case 0x00: eq = f.u(1); soundInfo(0x00, 0x00); break;
+                case 0x01: for (int i = 0; i < 13; i++) bands[i] = f.data[2 + i]; soundInfo(0x00, 0x00); break;
+                case 0x02: fader = f.data[1]; balance = f.data[2]; soundInfo(0x01, 0x00); break;
+                case 0x03: sub = f.u(1); soundInfo(0x02, 0x00); break;
+                case 0x0F: bass = f.u(1); soundInfo(0x09, 0x00); break;
+                case 0x10: loudness = f.u(1); soundInfo(0x0A, 0x00); break;
+                case 0x24: retriever = f.u(1); soundInfo(0x12, 0x00); break;
+                default: break;
+            }
             return;
         }
         if (id == 0x20 && type == 0x00 && d0 == 0x03) { // reading start/finish
             source = f.u(1) == 1 ? 15 : 7;
-            send(Frame.of(0x11, 0x00, 0x00, 1, source, 0));
+            send(status(0x00));
         }
+    }
+
+    /** Device status; with sound, DATA[16] bit 1 opens the sound settings to the phone. */
+    Frame status(int d0) {
+        if (!sound) return Frame.of(0x11, 0x00, d0, 1, source, 0);
+        int[] p = new int[16];
+        p[0] = 1;
+        p[1] = source;
+        p[15] = 0x02;
+        return Frame.of(0x11, 0x00, d0, p);
+    }
+
+    /** A sound setting's info, as a reply (0xE0) or a notification after a change (0x00). */
+    void soundInfo(int kind, int base) throws IOException {
+        int d0 = base | kind;
+        switch (kind) {
+            case 0x00: {
+                int[] p = new int[17];
+                p[0] = eq; p[1] = 0; p[2] = -6; p[3] = 6;
+                for (int i = 0; i < 13; i++) p[4 + i] = bands[i];
+                send(Frame.of(0x35, 0x01, d0, p));
+                break;
+            }
+            case 0x01: send(Frame.of(0x35, 0x01, d0, -7, 7, -7, 7, fader, balance)); break;
+            case 0x02: send(Frame.of(0x35, 0x01, d0, sub)); break;
+            case 0x09: send(Frame.of(0x35, 0x01, d0, 6, 0, 1, bass)); break;
+            case 0x0A: send(Frame.of(0x35, 0x01, d0, loudness)); break;
+            case 0x12: send(Frame.of(0x35, 0x01, d0, retriever)); break;
+            default: break;
+        }
+    }
+
+    /** Radio info, station name and signal, as the stereo sends them on the tuner. */
+    void radio(boolean withName) throws IOException {
+        long min = 87500, max = 108000;
+        send(Frame.of(0x31, 0x00, 0x20, b(min, 3), b(min, 2), b(min, 1), b(min, 0), b(max, 3), b(max, 2), b(max, 1), b(max, 0),
+                b(frequency, 3), b(frequency, 2), b(frequency, 1), b(frequency, 0), 1, band, 0x10, 0x01, 0, 1, 0));
+        if (withName) {
+            send(text(0, "KQED"));
+            send(text(3, "Morning Edition"));
+            send(Frame.of(0x11, 0x01, 0x00, 0, 0x45));
+        }
+    }
+
+    private Frame text(int kind, String s) throws IOException {
+        byte[] t = s.getBytes("US-ASCII");
+        byte[] p = new byte[3 + t.length + 1];
+        p[0] = 0;          // radio
+        p[1] = (byte) kind;
+        p[2] = 1;          // ASCII
+        System.arraycopy(t, 0, p, 3, t.length);
+        return Frame.of(0x31, 0x00, 0x00, p);
+    }
+
+    private static int b(long v, int byteIndex) {
+        return (int) ((v >> (8 * byteIndex)) & 0xFF);
     }
 
     /** A button press as the stereo sends it. */

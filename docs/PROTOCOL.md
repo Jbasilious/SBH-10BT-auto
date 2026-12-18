@@ -98,6 +98,46 @@ There is no encryption or key exchange.
 | Reading aloud | `20 00 [03 1]` start, `20 00 [03 0]` finish | Protocol 4 and newer. The stereo switches to its speech source (15) while the phone speaks, then back. Smart Sync speaks with audio usage "assistant". |
 | Phone call | `20 00 [07 ...]` | Not used. |
 
+## Sound settings (decoded from Smart Sync's packet handlers; used since 0.9)
+
+Indexes count DATA from D0 = DATA[0]. All multi-byte numbers are big-endian; levels are signed bytes.
+
+- **Which exist** (device spec reply): DATA[12] bit 1 = sound settings for the phone at all. DATA[14]: bit 0 equalizer,
+  1 fader, 2 balance, 3 subwoofer, 4 subwoofer phase, 5 speaker level, 6 crossover, 7 listening position.
+  DATA[15]: 0 time alignment, 1 auto EQ, 2 save, 3 load, 4 bass booster, 5 loudness, 6 ALC, 7 SLA.
+  DATA[16] bit 3 sound retriever (protocol 4). DATA[18] bits 1-2: preset set (0 other, 1 Brazil, 2 India).
+  DATA[8] bit 0: preset keys 1-6.
+- **Open now** (device status): DATA[16] bit 1. Smart Sync only reads or changes sound while this is set.
+- **Audio setting status** `10 02 81` → `11 02 E1` (also sent as `11 02 01`, acked `10 02 C1`): DATA[1], DATA[2]
+  repeat the bits of spec DATA[14], DATA[15] for what is open right now.
+- **Read** `34 01 xx` → `35 01 (E0|xx)`; the stereo also sends `35 01 xx` after any change (no ack):
+
+| Setting | Request | Reply DATA | Change |
+|---|---|---|---|
+| Equalizer | `34 01 80` | [1] preset, [2] special, [3] min, [4] max, [5..17] 13 bands | `22 01 00 [preset]` (protocol 4) |
+| Custom EQ bands | | | `22 01 01 [0 custom1 / 1 custom2, 13 bands]` |
+| Fader / balance | `34 01 81` | [1] fader min, [2] max, [3] balance min, [4] max, [5] fader, [6] balance | `22 01 02 [fader balance]` |
+| Subwoofer | `34 01 82` | [1] 0 off / 1 on | `22 01 03 [on]` |
+| Bass booster | `34 01 89` | [1] max, [2] min, [3] step, [4] level | `22 01 0F [level]` |
+| Loudness | `34 01 8A` | [1] 0 off, 1 low, 2 mid, 3 high | `22 01 10 [level]` |
+| Sound retriever | `34 01 92` | [1] 0 off, 1 mode 1, 2 mode 2 | `22 01 24 [mode]` |
+
+Equalizer presets: 0 super bass, 1 powerful, 2 natural, 3 vocal, 10 flat, 11 custom 1, 12 custom 2, 15 vivid,
+16 dynamic (others are regional). The "other" set is super bass, powerful, dynamic, natural, vocal, vivid,
+custom 1, custom 2, flat. The 13 band labels (50 Hz ... 12.5 kHz) are assumed, not read from the stereo.
+
+## Radio and the stereo's keys
+
+- **Keys** `20 00 00 [code]` (DEVICE_CONTROL_COMMAND): 0 band, 2 preset up, 3 preset down, 4 tune up one step,
+  5 tune down one step, 6 volume up, 7 volume down, 14 mute, 16 ATT, 64-69 preset keys 1-6, 128 seek.
+  Volume to a level: `20 00 0B [level]` (protocol 4.1).
+- **Radio info** `31 00 20` (no ack): [1..4] min frequency, [5..8] max, [9..12] current (kHz), [13] unit
+  (0 kHz, 1 MHz one decimal, 2 MHz two decimals), [14] band (1-3 FM1-3, 9-10 AM1-2, 11 AM, 12 MW, 13 LW,
+  14-15 SW1-2), [15..16] RDS PI, [17..18] index, [19] interruption (0 none, 1 TA, 2 news, 3 alarm).
+- **Radio text** `31 00 00` (no ack): [1] source (0 radio), [2] kind (0 station name, 1 programme type,
+  2 artist, 3 title), [3] charset (0 UTF-8, 1 ASCII, 2 Latin-1, 3 UTF-16BE), text, 0.
+- **Tuner status** `11 01 00` (acked `10 01 C0`): [1] source, [2] high nibble signal, low nibble maximum.
+
 The full tables are in `PacketNames.java`, with about 250 outgoing and 230 incoming packet types. That includes
 settings requests and changes for EQ, fader/balance, illumination color and more (`34 xx` / `22 xx`),
 which are not used yet.

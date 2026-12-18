@@ -14,6 +14,10 @@ whatever apps you already use:
   your chosen car apps. Apps open full screen; an optional car bar (off by default, since the stereo's
   buttons do the same) can stay on the screen edge over them, folding into a small tab. If you put the
   car screen in split screen yourself, it shows only a bar of buttons.
+- The stereo's own controls on the car screen (Stereo) and in settings: source, volume, the radio
+  (frequency, station name, tune, seek, presets, band) and sound settings (equalizer presets and the
+  13-band custom EQ, fader/balance, bass boost, loudness, sound retriever, subwoofer), decoded from Smart
+  Sync. Only what the stereo reports it supports is shown.
 - When the stereo's Bluetooth disconnects, the app closes its screens at once, and comes back by itself
   the next time the stereo connects.
 
