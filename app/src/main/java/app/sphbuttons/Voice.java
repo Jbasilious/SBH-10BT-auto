@@ -42,38 +42,52 @@ public final class Voice {
     }
 
     /**
-     * Opens the voice assistant. Google Assistant was replaced by Gemini on phones in 2026, and the
-     * Google app's voice entries now open and do nothing (confirmed on the user's Samsung), so the
-     * Google app is never used. In order:
-     * 1. the app chosen in settings, if any; 2. Gemini;
-     * 3. the voice command (as a Bluetooth headset sends it) or the assist action, if another app answers.
-     * If nothing can be opened, the user is told on screen.
+     * Opens the voice assistant. Automatic: the phone's default assistant, as holding the side button
+     * does (Gemini on current phones, where it lives inside the Google app), through AssistActivity.
+     * A chosen app: that app. The Google app's own voice entries are never used: since Gemini replaced
+     * Google Assistant they open the Google app's feed (confirmed on the user's Samsung, Android 17).
      */
     public static String assistant(Context c) {
         prepareMic(c);
+        String chosen = Actions.prefs(c).getString("assistant_app", "auto");
+        if (chosen == null || "auto".equals(chosen) || GOOGLE_APP.equals(chosen)) {
+            String mic = useStereoMic(c) ? "stereo mic" : "phone mic";
+            return Actions.start(c, new Intent(c, AssistActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
+                    "default assistant (" + mic + ")");
+        }
+        return openAssistantApp(c, false);
+    }
+
+    /**
+     * Opens an assistant app directly: the one chosen in settings, then Gemini, then any other app
+     * that answers the voice command or assist action. Never Android's "choose an app" list, never
+     * the Google app. If nothing can be opened, the user is told on screen.
+     */
+    static String openAssistantApp(Context c, boolean fromAutomatic) {
         String mic = useStereoMic(c) ? "stereo mic" : "phone mic";
         android.content.pm.PackageManager pm = c.getPackageManager();
         String chosen = Actions.prefs(c).getString("assistant_app", "auto");
         java.util.List<Intent> tries = new java.util.ArrayList<>();
         if (chosen != null && !"auto".equals(chosen) && !GOOGLE_APP.equals(chosen)) tries.addAll(intentsFor(c, chosen));
         if (pm.getLaunchIntentForPackage(GEMINI_APP) != null) tries.addAll(intentsFor(c, GEMINI_APP));
-        tries.add(new Intent(Intent.ACTION_VOICE_COMMAND));
-        tries.add(new Intent(Intent.ACTION_ASSIST));
+        for (String app : assistantApps(c)) if (!app.equals(chosen) && !app.equals(GEMINI_APP)) tries.addAll(intentsFor(c, app));
         for (Intent i : tries) {
             android.content.pm.ResolveInfo ri = pm.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
             if (ri == null || ri.activityInfo == null) continue;
             String who = ri.activityInfo.packageName;
-            if (GOOGLE_APP.equals(who)) continue; // opens and does nothing since Gemini replaced Assistant
-            boolean chooser = "android".equals(who) || who.endsWith(".resolver") || ri.activityInfo.name.contains("Resolver");
-            if (!chooser) i.setComponent(new android.content.ComponentName(who, ri.activityInfo.name));
-            String r = Actions.start(c, i, "assistant: " + (chooser ? "asking which app" : who) + " (" + mic + ")");
+            if (GOOGLE_APP.equals(who) || "android".equals(who) || ri.activityInfo.name.contains("Resolver")) continue;
+            i.setComponent(new android.content.ComponentName(who, ri.activityInfo.name));
+            String r = Actions.start(c, i, "assistant: " + who + " (" + mic + ")");
             if (!r.startsWith("no app")) {
-                AppLog.add("Assistant: " + i.getAction() + " -> " + (chooser ? "chooser" : who + "/" + ri.activityInfo.name));
+                AppLog.add("Assistant: " + i.getAction() + " -> " + who + "/" + ri.activityInfo.name);
                 return r;
             }
         }
-        main.post(() -> android.widget.Toast.makeText(c.getApplicationContext(),
-                "No voice assistant could be opened. Pick one in SPH Buttons settings > Voice.", android.widget.Toast.LENGTH_LONG).show());
+        main.post(() -> android.widget.Toast.makeText(c.getApplicationContext(), fromAutomatic
+                        ? "No default assistant is set. Choose one in Android Settings > Apps > Default apps > Digital assistant app."
+                        : "That assistant couldn't be opened. Pick another in SPH Buttons settings > Voice.",
+                android.widget.Toast.LENGTH_LONG).show());
         return "no voice assistant found";
     }
 

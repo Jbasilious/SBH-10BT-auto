@@ -270,9 +270,9 @@ public class AppFlowTest {
         i = nextActivity();
         assertEquals(Intent.ACTION_DIAL, i.getAction());
 
-        stereo.press(6, false); // Voice: Gemini (the Google app's voice entry does nothing since 2026)
+        stereo.press(6, false); // Voice: the phone's default assistant, through the invisible AssistActivity
         i = nextActivity();
-        assertEquals(Voice.GEMINI_APP, i.getComponent().getPackageName());
+        assertEquals(AssistActivity.class.getName(), i.getComponent().getClassName());
         // the action text is written just after the app opens, on the stereo's thread
         waitFor("voice action logged", () -> AppLog.lastAction.contains("phone mic"));
     }

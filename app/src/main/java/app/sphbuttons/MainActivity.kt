@@ -659,10 +659,18 @@ fun VoiceGroup() = SettingsGroup("Voice", "Phone calls always use the stereo for
     RadioRows("mic", "phone", listOf("phone" to "Phone's microphone", "stereo" to "Stereo's microphone (needs a mic plugged into the stereo)"))
     val c = LocalContext.current
     SectionTitle("Assistant for the mic buttons", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
-    RadioRows("assistant_app", "auto", listOf("auto" to "Automatic (Gemini if installed, otherwise the phone's assistant)") +
+    RadioRows("assistant_app", "auto", listOf("auto" to "Automatic: the phone's default assistant, as holding the side button (Gemini)") +
         Voice.assistantApps(c).map { it to appLabel(c, it) })
     ListItem(headlineContent = { Text("Try it") }, colors = rowColors,
         modifier = Modifier.clickable { AppLog.lastAction = Voice.assistant(c) })
+    ListItem(headlineContent = { Text("Phone's default assistant") }, supportingContent = { Text("Android's setting used by Automatic") },
+        colors = rowColors, modifier = Modifier.clickable {
+            try {
+                c.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: android.content.ActivityNotFoundException) {
+                c.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        })
 }
 
 @Composable

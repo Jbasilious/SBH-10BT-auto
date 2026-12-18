@@ -92,6 +92,16 @@
             android:launchMode="singleTask"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
+        <!-- Opens the phone's default assistant (it must be the app on screen to ask) -->
+        <activity
+            android:name=".AssistActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:theme="@style/Theme.SphButtons.Invisible" />
+
         <service
             android:name=".CrpService"
             android:exported="false"

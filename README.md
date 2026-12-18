@@ -44,9 +44,11 @@ in `docs/PROTOCOL.md` were worked out from the Smart Sync app for compatibility 
   screen in split screen was tried (0.7) and dropped: the divider looks poor and no app can set the
   ratio. A "Map + music" split button (0.7.1 to 0.7.5) was removed too: Android didn't split reliably.
   Apps open full screen; the stereo's buttons get around, and the car bar over apps is optional.
-- **Assistant: the phone's own choice.** Google Assistant was replaced by Gemini on phones in 2026, so the
-  mic buttons send the voice command the way a Bluetooth headset does and let the phone pick its assistant,
-  falling back to the assist action, Gemini and the Google app. Settings > Voice can pin one app.
+- **Assistant: the phone's default assistant.** Google Assistant was replaced by Gemini in 2026; on Samsung
+  Gemini lives inside the Google app, whose old voice entries now open its feed. The mic buttons open a
+  moment's invisible screen that calls Activity.showAssist (Android only accepts it from the app on
+  screen), which shows the default assistant just like holding the side button. Settings > Voice can pin
+  another assistant app; the Google app and Android's "choose an app" list are never used.
 - **No navigation card with Waze.** Waze doesn't put its directions in its notification (checked on the
   user's phone) and its partner SDK is closed, so with Waze the car screen shows navigation only as a
   sidebar button. Google Maps shares the next turn, so its card stays.
