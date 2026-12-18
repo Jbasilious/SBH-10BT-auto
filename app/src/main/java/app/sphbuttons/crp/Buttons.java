@@ -47,8 +47,9 @@ public final class Buttons {
 
     /** Every event name the app can map to an action, in display order. */
     public static final String[] ALL = {
-            "BACK", "BACK_LONG", "MUSIC", "MUSIC_LONG", "NAVI", "NAVI_LONG",
-            "PHONE", "PHONE_LONG", "MAIL", "MAIL_LONG", "VOICE", "VOICE_LONG", "APP", "AV",
+            "BACK", "BACK_DOUBLE", "BACK_LONG", "MUSIC", "MUSIC_DOUBLE", "MUSIC_LONG", "NAVI", "NAVI_DOUBLE", "NAVI_LONG",
+            "PHONE", "PHONE_DOUBLE", "PHONE_LONG", "MAIL", "MAIL_DOUBLE", "MAIL_LONG", "VOICE", "VOICE_DOUBLE", "VOICE_LONG",
+            "APP", "APP_DOUBLE", "AV",
             "KNOB_PUSH", "KNOB_RIGHT", "KNOB_LEFT",
             "MEDIA_PLAY_PAUSE", "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS",
             "MEDIA_FAST_FORWARD", "MEDIA_REWIND", "APP_REQUEST",

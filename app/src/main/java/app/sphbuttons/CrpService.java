@@ -73,6 +73,18 @@ public class CrpService extends Service {
     private Thread testThread;
     private volatile java.net.ServerSocket testServer;
 
+    /**
+     * True (the default): the service runs only while the phone is with the stereo. It's started when
+     * the phone's Bluetooth connects to the stereo and stops when it disconnects, so nothing runs (and
+     * no notification shows) between drives. False: it listens all the time.
+     */
+    static boolean onDemand(Context c) {
+        return !"always".equals(Actions.prefs(c).getString("listen_mode", "connected"));
+    }
+
+    /** The phone's Bluetooth is connected to the stereo (as far as this service has seen). */
+    private volatile boolean stereoLinkUp;
+
     public static void start(Context c) {
         c.startForegroundService(new Intent(c, CrpService.class));
     }
@@ -142,11 +154,18 @@ public class CrpService extends Service {
             acceptThread.start();
         }
         String action = intent == null ? null : intent.getAction();
+        if (onDemand(this)) {
+            // started by hand or at boot without the stereo nearby: don't stay for nothing
+            main.removeCallbacks(idleCheck);
+            main.postDelayed(idleCheck, IDLE_STOP_MS);
+        }
         if (ACTION_NUDGE.equals(action)) {
             String addr = intent.getStringExtra(EXTRA_ADDRESS);
             if (addr != null) Actions.prefs(this).edit().putString("stereo_address", addr).apply();
             nudgeAsync(addr);
         } else if (ACTION_STEREO_SEEN.equals(action)) {
+            stereoLinkUp = true;
+            AppLog.add("Phone's Bluetooth connected to the stereo: listening");
             scheduleAutoNudge(intent.getStringExtra(EXTRA_ADDRESS));
         } else if (ACTION_TEST_SERVER.equals(action)) {
             testServerOn = intent.getBooleanExtra(EXTRA_ON, false);
@@ -192,12 +211,14 @@ public class CrpService extends Service {
             switch (a) {
                 case BluetoothDevice.ACTION_ACL_CONNECTED:
                     if (looksLikeStereo(c, d)) {
+                        stereoLinkUp = true;
                         AppLog.add("Phone's Bluetooth connected to the stereo");
                         scheduleAutoNudge(d.getAddress());
                     }
                     break;
                 case BluetoothDevice.ACTION_ACL_DISCONNECTED:
                     if (looksLikeStereo(c, d)) {
+                        stereoLinkUp = false;
                         AppLog.add("Phone's Bluetooth disconnected from the stereo");
                         stereoGone("stereo's Bluetooth disconnected");
                     }
@@ -246,6 +267,69 @@ public class CrpService extends Service {
             }
         }
         CarMode.quit(this, why);
+        stopIfOnDemand();
+    }
+
+    /** How long a service started without the stereo nearby waits for it before stopping (on demand). */
+    static final long IDLE_STOP_MS = 3 * 60_000;
+
+    private final Runnable idleCheck = () -> {
+        if (session == null && !stereoLinkUp && !testServerOn && onDemand(this)) {
+            AppLog.add("The stereo isn't connected: stopping until the phone's Bluetooth connects to it");
+            stopSelf();
+        }
+    };
+
+    /** On demand: once the stereo is gone, stop entirely (the notification goes with it). */
+    void stopIfOnDemand() {
+        if (!onDemand(this) || testServerOn) return;
+        main.postDelayed(() -> {
+            if (session == null && !testServerOn) {
+                AppLog.add("Stopped until the phone's Bluetooth connects to the stereo again");
+                stopSelf();
+            }
+        }, 1000);
+    }
+
+    // ------------------------------------------------------------------ stereo buttons
+
+    /** How long after a short press a second one counts as a double press. */
+    static final long DOUBLE_PRESS_MS = 400;
+    private final java.util.Map<String, Runnable> waitingForSecond = new java.util.HashMap<>();
+
+    /**
+     * A button event, on the main thread. Holding is timed by the stereo itself (it sends one "held"
+     * event), so the app can't shorten it; a double press is the faster alternative. Only buttons with a
+     * double-press action wait briefly for a second press; the others act at once.
+     */
+    void pressed(String name) {
+        String dbl = Actions.doubleOf(name);
+        if (dbl != null && !"none".equals(Actions.actionFor(this, dbl))) {
+            Runnable first = waitingForSecond.remove(name);
+            if (first != null) {
+                main.removeCallbacks(first);
+                act(dbl);
+                return;
+            }
+            Runnable single = () -> {
+                waitingForSecond.remove(name);
+                act(name);
+            };
+            waitingForSecond.put(name, single);
+            main.postDelayed(single, DOUBLE_PRESS_MS);
+            return;
+        }
+        act(name);
+    }
+
+    private void act(String name) {
+        String result = Actions.run(this, name);
+        AppLog.lastButton = name;
+        AppLog.lastAction = result;
+        AppLog.add("BUTTON " + name + " -> " + result);
+        if (Actions.failed(result)) {
+            android.widget.Toast.makeText(this, MainActivity.buttonName(name) + ": " + result, android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     /** When the phone connects to the stereo, give the stereo a few seconds, then nudge it if it hasn't connected. */
@@ -369,10 +453,7 @@ public class CrpService extends Service {
                         });
                         return;
                     }
-                    String result = Actions.run(CrpService.this, name);
-                    AppLog.lastButton = name;
-                    AppLog.lastAction = result;
-                    AppLog.add("BUTTON " + name + " -> " + result);
+                    main.post(() -> pressed(name));
                 }
 
                 @Override
@@ -422,6 +503,8 @@ public class CrpService extends Service {
             if (wasStarted) {
                 if (conn instanceof BluetoothSocket && !stopping && Actions.prefs(this).getBoolean("quit_on_disconnect", true)) {
                     CarMode.quit(this, "the stereo's connection ended");
+                    // keep listening while the Bluetooth link is still up (the stereo may reconnect); stop once it's gone
+                    if (!stereoLinkUp) stopIfOnDemand();
                 } else {
                     CarMode.onStereoDisconnected(this);
                 }

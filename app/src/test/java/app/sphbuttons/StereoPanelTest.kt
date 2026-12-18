@@ -8,6 +8,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.geometry.Offset
 import app.sphbuttons.crp.CrpSession
 import app.sphbuttons.ui.AppState
 import org.junit.After
@@ -95,14 +99,26 @@ class StereoPanelTest {
         rule.onNodeWithText("Seek").performClick()
         waitUntil("seek reached the stereo") { stereo.frequency == 98500L }
         rule.onNodeWithText("98.5 MHz").assertExists()
-        rule.onNodeWithText("Flat").performClick()
+        rule.onAllNodesWithText("Flat")[0].performClick()
         waitUntil("flat picked") { stereo.eq == 10 }
         rule.onNodeWithText("High").performClick()
         waitUntil("loudness high") { stereo.loudness == 3 }
         rule.onNodeWithText("Custom 1").performClick()
         waitUntil("custom") { stereo.eq == 11 }
-        rule.onNodeWithText("12.5k Hz").assertExists()
+        rule.onNodeWithText("12.5k").assertExists()
+        // drag the lowest band to the top of the graph and the 8k band to the bottom
+        val eqGraph = rule.onNode(hasContentDescription("Equalizer bands", substring = true))
+        eqGraph.performTouchInput {
+            down(Offset(width * 0.5f / 13, height * 0.5f)); moveTo(Offset(width * 0.5f / 13, 0f)); up()
+        }
+        waitUntil("50 Hz band at the top") { stereo.bands[0] == 6 }
+        eqGraph.performTouchInput {
+            down(Offset(width * 11.5f / 13, height * 0.5f)); moveTo(Offset(width * 11.5f / 13, height.toFloat())); up()
+        }
+        waitUntil("8k band at the bottom") { stereo.bands[11] == -6 }
         shot("car2_stereo_custom_eq")
+        rule.onNodeWithText("Reset bands").performClick()
+        waitUntil("custom flat") { stereo.bands.all { it == 0 } && stereo.eq == 11 }
         assertEquals(CarActivity.STEREO, rule.activity.panel())
     }
 }

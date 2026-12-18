@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +28,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -186,6 +191,7 @@ fun SoundControls() {
             val bands = a.eqBands
             if (AudioState.isCustom(a.eqType) && bands != null) CustomEq(a.eqType, bands, a.eqMin, a.eqMax)
             else if (AudioState.isCustom(a.eqType)) Note("Band levels show once the stereo reports them.")
+            else if (bands != null) GraphicEq(bands, a.eqMin, a.eqMax, editable = false, height = 120.dp) // the preset's shape
         }
         if (!a.enabled) return@Column // fader, balance and the rest need the stereo's sound menu
         if ((a.faderOpen() || a.balanceOpen()) && a.fader != Int.MIN_VALUE) {
@@ -215,15 +221,132 @@ fun SoundControls() {
 
 @Composable
 private fun CustomEq(eq: Int, bands: IntArray, min: Int, max: Int) {
-    Text("${AudioState.eqName(eq)}: drag a band, it's sent when you let go", style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-    bands.forEachIndexed { i, v ->
-        LevelSlider("${AudioState.BANDS[i]} Hz", v, min, max, compactLabel = true) { nv ->
-            val next = bands.clone().also { it[i] = nv }
-            Hub.send("Custom equalizer") { it.setCustomEqualizer(eq, next) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text("Drag a band up or down", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        TextButton(onClick = { Hub.send("Custom equalizer") { it.setCustomEqualizer(eq, IntArray(13)) } },
+            modifier = Modifier.knobFocus("Reset bands")) { Text("Reset bands") }
+    }
+    GraphicEq(bands, min, max, editable = true) { next -> Hub.send("Custom equalizer") { it.setCustomEqualizer(eq, next) } }
+}
+
+/**
+ * A graphic equalizer: 13 vertical bands over a dB grid, the curve through them with the area to 0 dB
+ * shaded. Drag anywhere in a band's column to move it (snaps to the stereo's steps); the new curve is
+ * sent when the finger lifts. Read-only for the built-in presets.
+ */
+@Composable
+fun GraphicEq(bands: IntArray, min: Int, max: Int, editable: Boolean, height: androidx.compose.ui.unit.Dp = 220.dp, send: (IntArray) -> Unit = {}) {
+    if (max <= min || bands.size != 13) return
+    val key = bands.joinToString(",")
+    val values = remember(key) { androidx.compose.runtime.mutableStateListOf(*bands.toTypedArray()) }
+    var active by remember { mutableStateOf(-1) }
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val knobInner = MaterialTheme.colorScheme.onPrimary
+    val label = MaterialTheme.typography.labelSmall
+    Column(Modifier.fillMaxWidth()) {
+        // values above each band
+        Row(Modifier.fillMaxWidth().padding(start = 28.dp)) {
+            values.forEachIndexed { i, v ->
+                Text(signed(v), style = label, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    color = if (i == active) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (i == active) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+            }
         }
+        Row(Modifier.fillMaxWidth().height(height)) {
+            // dB scale
+            Column(Modifier.width(28.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+                Text(signed(max), style = label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("0", style = label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(signed(min), style = label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.foundation.Canvas(
+                Modifier.weight(1f).fillMaxHeight()
+                    .semantics { contentDescription = "Equalizer bands: " + values.mapIndexed { i, v -> "${AudioState.BANDS[i]} ${signed(v)}" }.joinToString() }
+                    .then(if (!editable) Modifier else Modifier.pointerInput(key) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val band = ((down.position.x / size.width) * 13).toInt().coerceIn(0, 12)
+                            active = band
+                            fun set(y: Float) {
+                                val pad = 14.dp.toPx()
+                                val f = ((y - pad) / (size.height - 2 * pad)).coerceIn(0f, 1f)
+                                values[band] = (max - f * (max - min)).roundToInt().coerceIn(min, max)
+                            }
+                            set(down.position.y)
+                            down.consume()
+                            do {
+                                val ev = awaitPointerEvent()
+                                ev.changes.forEach { if (it.pressed) { set(it.position.y); it.consume() } }
+                            } while (ev.changes.any { it.pressed })
+                            active = -1
+                            send(values.toIntArray())
+                        }
+                    }),
+            ) {
+                val pad = 14.dp.toPx()
+                val h = size.height - 2 * pad
+                val col = size.width / 13
+                fun y(v: Int) = pad + (max - v).toFloat() / (max - min) * h
+                val zero = y(0.coerceIn(min, max))
+                // grid: top, 0 dB, bottom
+                listOf(y(max), zero, y(min)).forEachIndexed { i, gy ->
+                    drawLine(grid, androidx.compose.ui.geometry.Offset(0f, gy), androidx.compose.ui.geometry.Offset(size.width, gy),
+                        strokeWidth = if (i == 1) 2.dp.toPx() else 1.dp.toPx(),
+                        pathEffect = if (i == 1) null else androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+                }
+                // band tracks
+                for (i in 0 until 13) {
+                    val x = col * (i + 0.5f)
+                    drawLine(track, androidx.compose.ui.geometry.Offset(x, pad), androidx.compose.ui.geometry.Offset(x, pad + h),
+                        strokeWidth = 6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+                // smooth curve through the band points, and the area between it and 0 dB
+                val pts = values.mapIndexed { i, v -> androidx.compose.ui.geometry.Offset(col * (i + 0.5f), y(v)) }
+                val curve = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(0f, pts[0].y)
+                    lineTo(pts[0].x, pts[0].y)
+                    for (i in 1 until pts.size) {
+                        val p0 = pts[i - 1]
+                        val p1 = pts[i]
+                        val mid = (p0.x + p1.x) / 2
+                        cubicTo(mid, p0.y, mid, p1.y, p1.x, p1.y)
+                    }
+                    lineTo(size.width, pts.last().y)
+                }
+                val area = androidx.compose.ui.graphics.Path().apply {
+                    addPath(curve)
+                    lineTo(size.width, zero)
+                    lineTo(0f, zero)
+                    close()
+                }
+                drawPath(area, androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(primary.copy(alpha = 0.35f), primary.copy(alpha = 0.05f)), startY = pad, endY = pad + h))
+                drawPath(curve, primary, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx(),
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                // handles
+                pts.forEachIndexed { i, p ->
+                    val r = if (i == active) 12.dp.toPx() else if (editable) 9.dp.toPx() else 5.dp.toPx()
+                    drawCircle(primary, r, p)
+                    if (editable) drawCircle(knobInner, r * 0.4f, p)
+                }
+            }
+        }
+        // band frequencies below
+        Row(Modifier.fillMaxWidth().padding(start = 28.dp, top = 4.dp)) {
+            AudioState.BANDS.forEach { b ->
+                Text(b, style = label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            }
+        }
+        Text("Hz", style = label, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.End).padding(top = 2.dp))
     }
 }
+
+private fun signed(v: Int) = if (v > 0) "+$v" else "$v"
 
 /** A slider over whole steps that sends its value when released. */
 @Composable

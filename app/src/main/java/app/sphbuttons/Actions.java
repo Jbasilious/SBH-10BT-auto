@@ -160,10 +160,39 @@ public final class Actions {
         return start(c, new Intent(Intent.ACTION_DIAL, tel), "dialing " + who + " (allow calls to call directly)");
     }
 
+    /**
+     * Navigates to the home address set in this app; without one, to the navigation app's own saved
+     * Home (Waze: favorite=home deep link; Google Maps: its "Home" label).
+     */
     private static String navigateHome(Context c, SharedPreferences p) {
         String addr = p.getString("home_address", "");
-        if (addr.isEmpty()) return "set a home address first";
-        return navigateTo(c, addr);
+        if (!addr.isEmpty()) return navigateTo(c, addr);
+        String nav = p.getString("nav_package", MAPS);
+        if (WAZE.equals(nav)) {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://waze.com/ul?favorite=home&navigate=yes")).setPackage(WAZE);
+            return start(c, i, "navigating home (Waze's saved Home)");
+        }
+        if (MAPS.equals(nav)) {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=Home")).setPackage(MAPS);
+            return start(c, i, "navigating home (Google Maps' saved Home)");
+        }
+        return "set a home address first (Settings > Your apps)";
+    }
+
+    /** The double-press event for a short press, or null for buttons that have none. */
+    public static String doubleOf(String button) {
+        switch (button) {
+            case "NAVI": case "MUSIC": case "PHONE": case "MAIL": case "VOICE": case "BACK": case "APP":
+                return button + "_DOUBLE";
+            default:
+                return null;
+        }
+    }
+
+    /** Whether a result means the action couldn't run (shown on screen for stereo buttons). */
+    public static boolean failed(String result) {
+        return result != null && (result.startsWith("set a ") || result.startsWith("no ") || result.contains("not installed")
+                || result.contains("couldn't") || result.contains("failed"));
     }
 
     /** Starts navigation to a place or address in the chosen navigation app. */

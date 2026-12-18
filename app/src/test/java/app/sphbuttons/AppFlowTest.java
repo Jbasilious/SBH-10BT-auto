@@ -2,6 +2,7 @@ package app.sphbuttons;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -212,6 +213,86 @@ public class AppFlowTest {
         waitFor("settings closed", () -> settings.get().isFinishing());
         waitFor("session ended", () -> !Hub.connected());
         assertTrue(AppLog.recent(50).contains("Closing the app: stereo's Bluetooth disconnected"));
+    }
+
+    @Test
+    public void onDemandTheServiceStopsWhenTheStereoLeaves() throws Exception {
+        connectStereo();
+        BluetoothDevice dev = ShadowBluetoothDevice.newInstance("00:11:22:33:44:55");
+        app.sendBroadcast(new Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED).putExtra(BluetoothDevice.EXTRA_DEVICE, dev));
+        waitFor("service stopped itself, notification gone", () -> {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1100)); // its 1 s delay
+            return shadowOf(service.get()).isStoppedBySelf();
+        });
+        assertTrue(AppLog.recent(50).contains("Stopped until the phone's Bluetooth connects to the stereo again"));
+    }
+
+    @Test
+    public void alwaysListeningKeepsTheServiceRunning() throws Exception {
+        Actions.prefs(app).edit().putString("listen_mode", "always").apply();
+        connectStereo();
+        BluetoothDevice dev = ShadowBluetoothDevice.newInstance("00:11:22:33:44:55");
+        app.sendBroadcast(new Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED).putExtra(BluetoothDevice.EXTRA_DEVICE, dev));
+        waitFor("closed", () -> !CarMode.active);
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3));
+        assertTrue(!shadowOf(service.get()).isStoppedBySelf());
+    }
+
+    @Test
+    public void onDemandNothingStartsAtBootOnlyWhenTheStereoConnects() {
+        while (shadowOf(app).getNextStartedService() != null) { }
+        new BootReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+        assertNull("nothing at boot", shadowOf(app).getNextStartedService());
+        Actions.prefs(app).edit().putString("stereo_address", "00:11:22:33:44:55").apply();
+        BluetoothDevice dev = ShadowBluetoothDevice.newInstance("00:11:22:33:44:55");
+        new BootReceiver().onReceive(app, new Intent(BluetoothDevice.ACTION_ACL_CONNECTED).putExtra(BluetoothDevice.EXTRA_DEVICE, dev));
+        Intent i = shadowOf(app).getNextStartedService();
+        assertNotNull("started when the stereo connects", i);
+        assertEquals(CrpService.ACTION_STEREO_SEEN, i.getAction());
+    }
+
+    @Test
+    public void onDemandOpeningTheAppDoesNotStartTheService() {
+        while (shadowOf(app).getNextStartedService() != null) { }
+        Robolectric.buildActivity(MainActivity.class).setup();
+        assertNull(shadowOf(app).getNextStartedService());
+    }
+
+    @Test
+    public void doublePressRunsItsOwnActionAndSingleStillWorks() throws Exception {
+        Actions.prefs(app).edit().putString("map_NAVI_DOUBLE", "navigate_home").putString("nav_package", "com.waze").apply();
+        connectStereo();
+        drainActivities();
+        stereo.press(2, false);
+        stereo.press(2, false); // Navi twice, quickly
+        Intent i = nextActivity();
+        assertEquals("Waze's own saved Home (no address set in the app)", "https://waze.com/ul?favorite=home&navigate=yes", i.getDataString());
+        waitFor("double logged", () -> "NAVI_DOUBLE".equals(AppLog.lastButton));
+        // one press: after the double-press window, the normal action
+        drainActivities();
+        stereo.press(2, false);
+        waitFor("single after the wait", () -> {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(CrpService.DOUBLE_PRESS_MS + 50));
+            return "NAVI".equals(AppLog.lastButton);
+        });
+    }
+
+    @Test
+    public void buttonsWithoutADoublePressActAtOnce() throws Exception {
+        connectStereo();
+        drainActivities();
+        stereo.press(1, false); // Music: no double-press action
+        Intent i = nextActivity();
+        assertEquals(SPOTIFY, i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage());
+    }
+
+    @Test
+    public void aFailedButtonActionSaysWhy() throws Exception {
+        Actions.prefs(app).edit().putString("nav_package", "com.example.nav").apply();
+        connectStereo();
+        stereo.press(2, true); // Navi held: navigate home, but no address and an app without a saved Home
+        waitFor("toast", () -> org.robolectric.shadows.ShadowToast.getTextOfLatestToast() != null
+                && org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("set a home address first"));
     }
 
     @Test

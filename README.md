@@ -18,6 +18,10 @@ whatever apps you already use:
   (frequency, station name, tune, seek, presets, band) and sound settings (equalizer presets and the
   13-band custom EQ, fader/balance, bass boost, loudness, sound retriever, subwoofer), decoded from Smart
   Sync. Only what the stereo reports it supports is shown.
+- Nothing runs between drives (by default): Android wakes the app when the phone's Bluetooth connects to the
+  stereo, and it stops again when the stereo goes, so there is no notification while you're away from the car.
+  This needs the app's battery limits off; otherwise a "tap to connect" notification appears instead.
+- Each stereo button can have a double-press action as well as a hold (the stereo times holds itself).
 - When the stereo's Bluetooth disconnects, the app closes its screens at once, and comes back by itself
   the next time the stereo connects.
 

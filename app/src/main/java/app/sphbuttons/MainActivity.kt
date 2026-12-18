@@ -120,7 +120,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!CrpService.running && hasBluetoothPermission() && autoStart()) CrpService.start(this)
+        // On demand (the default) the service starts when the phone connects to the stereo, not here.
+        if (!CrpService.running && hasBluetoothPermission() && autoStart() && !CrpService.onDemand(this)) CrpService.start(this)
+        getSystemService(android.app.NotificationManager::class.java).cancel(2) // "tap to connect", if shown
         PhoneListener.wake(this)
         app.sphbuttons.ui.AppState.bump()
     }
@@ -307,15 +309,16 @@ class MainActivity : ComponentActivity() {
             current.get()?.let { if (!it.isFinishing) it.finishAndRemoveTask() }
         }
 
-        val STEREO_BUTTONS = listOf("NAVI", "NAVI_LONG", "MUSIC", "MUSIC_LONG", "PHONE", "PHONE_LONG", "MAIL", "MAIL_LONG",
-            "VOICE", "VOICE_LONG", "BACK", "BACK_LONG", "APP", "AV")
+        val STEREO_BUTTONS = listOf("NAVI", "NAVI_DOUBLE", "NAVI_LONG", "MUSIC", "MUSIC_DOUBLE", "MUSIC_LONG",
+            "PHONE", "PHONE_DOUBLE", "PHONE_LONG", "MAIL", "MAIL_DOUBLE", "MAIL_LONG",
+            "VOICE", "VOICE_DOUBLE", "VOICE_LONG", "BACK", "BACK_DOUBLE", "BACK_LONG", "APP", "APP_DOUBLE", "AV")
         val KNOB = listOf("KNOB_PUSH", "KNOB_RIGHT", "KNOB_LEFT")
         val MEDIA = listOf("MEDIA_PLAY_PAUSE", "MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_NEXT", "MEDIA_PREVIOUS",
             "MEDIA_FAST_FORWARD", "MEDIA_REWIND", "APP_REQUEST")
 
         /** Plain-language name for a stereo button event. */
         @JvmStatic
-        fun buttonName(name: String): String = when (name) {
+        fun buttonName(name: String): String = if (name.endsWith("_DOUBLE")) buttonName(name.removeSuffix("_DOUBLE")) + " (double press)" else when (name) {
             "NAVI" -> "Navi"
             "NAVI_LONG" -> "Navi (hold)"
             "MUSIC" -> "Music"
@@ -402,7 +405,7 @@ fun SettingsScreen(a: MainActivity, initialCrash: String?) {
                 "voice" -> item { VoiceGroup() }
                 "messages" -> item { MessagesGroup() }
                 "buttons" -> {
-                    item { ButtonsGroup("Button actions", "Tap a button to change what it does. Holding a button can do something different from a short press.", MainActivity.STEREO_BUTTONS) { mappingFor = it } }
+                    item { ButtonsGroup("Button actions", "Tap a button to change what it does. The stereo decides how long a hold takes; a double press is quicker. A button with a double-press action waits a moment after a single press to see if a second one follows.", MainActivity.STEREO_BUTTONS) { mappingFor = it } }
                     if (Actions.prefs(a).getBoolean("knob_seen", false)) {
                         item { ButtonsGroup("Knob", "While the car screen is open, the knob moves around it instead (see Car screen).", MainActivity.KNOB) { mappingFor = it } }
                     }
@@ -608,7 +611,7 @@ fun StatusCard(a: MainActivity, onConnect: () -> Unit) {
     Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (running) AppLog.state else "Not running", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(if (running) AppLog.state else if (CrpService.onDemand(a)) "Not running: starts when the phone connects to the stereo" else "Not running", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Text("Last button: ${AppLog.lastButton}", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
             if (AppLog.lastAction.isNotEmpty()) Text(AppLog.lastAction, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
             val np = MediaBridge.nowPlaying
@@ -776,7 +779,11 @@ fun MessagesGroup() = SettingsGroup("Messages", "Works with texting and chat app
 
 @Composable
 fun ConnectionGroup() = SettingsGroup("Connection") {
-    SwitchRow("Start automatically", "start_on_boot", true, "After a restart, and when the phone connects to the stereo")
+    SwitchRow("Start automatically", "start_on_boot", true, "When the phone connects to the stereo")
+    SectionTitle("Listening for the stereo", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
+    RadioRows("listen_mode", "connected", listOf(
+        "connected" to "Only while the phone is connected to the stereo (nothing runs and no notification between drives; needs no battery limits)",
+        "always" to "All the time (a silent notification stays)"))
     SwitchRow("Ask the stereo to connect if it doesn't by itself", "auto_nudge", true)
     val c = LocalContext.current
     ListItem(
