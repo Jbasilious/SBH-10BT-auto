@@ -26,7 +26,12 @@ public final class AudioState {
      * Smart Sync's Sound FX path (the SPH-10BT's) checks only the audio setting status, not the menu.
      */
     public boolean eqUsable() {
-        return hasEq && (enabled || soundFxEnabled || soundFx) && eqOpen();
+        return usable() && eqOpen();
+    }
+
+    /** Sound can be changed from the phone: the stereo's sound menu or Sound FX (the SPH-10BT's way). */
+    public boolean usable() {
+        return enabled || soundFxEnabled || soundFx;
     }
 
     // ---- audio setting status: which settings are open right now (bits as in the spec bytes 14 and 15)

@@ -744,6 +744,7 @@ fun MusicGroup() {
         RadioRows("music_follow", "chosen", listOf(
             "chosen" to "Only $chosen (play starts it when it's closed)",
             "any" to "Any music app that's playing (never video calls or browsers)"))
+        SwitchRow("Play $chosen when the stereo switches to App", "app_source_plays", true, "With the stereo's source button, as Smart Sync did")
         SectionTitle("When music starts playing and the stereo is on radio or off:", Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
         RadioRows("auto_source", "bt", listOf("bt" to "Switch the stereo to Bluetooth audio", "app" to "Switch to its App source (shows song details)", "none" to "Don't switch"))
     }
@@ -809,6 +810,18 @@ fun ConnectionGroup() = SettingsGroup("Connection") {
 @Composable
 fun ButtonsGroup(title: String, note: String, buttons: List<String>, edit: (String) -> Unit) {
     observeApp()
+    val c = LocalContext.current
+    val seen = Actions.prefs(c).getStringSet("seen_buttons", emptySet()) ?: emptySet()
+    val (has, notSeen) = if (seen.isEmpty()) buttons to emptyList() else buttons.partition { CrpService.baseButton(it) in seen || !it.matches(Regex("[A-Z]+(_LONG|_DOUBLE)?|AV")) }
+    ButtonRows(title, note, has, edit)
+    if (notSeen.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        ButtonRows("Not seen from your stereo yet", "These buttons haven't been pressed on your stereo; it may not have them.", notSeen, edit)
+    }
+}
+
+@Composable
+private fun ButtonRows(title: String, note: String, buttons: List<String>, edit: (String) -> Unit) {
     val c = LocalContext.current
     SettingsGroup(title, note) {
         buttons.forEach { b ->

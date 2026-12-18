@@ -278,6 +278,24 @@ public class AppFlowTest {
     }
 
     @Test
+    public void stereoSwitchingToAppPlaysTheMusicApp() throws Exception {
+        connectStereo();
+        stereo.send(Frame.of(0x11, 0x00, 0x00, 1, CrpSession.SOURCE_APP, 0)); // the source button reached App
+        waitFor("music started", () -> {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400));
+            return AppLog.recent(30).contains("Stereo switched to App: play");
+        });
+    }
+
+    @Test
+    public void pressedButtonsAreRemembered() throws Exception {
+        connectStereo();
+        stereo.press(2, true); // Navi held
+        waitFor("seen", () -> Actions.prefs(app).getStringSet("seen_buttons", java.util.Collections.emptySet()).contains("NAVI"));
+        assertEquals("APP", CrpService.baseButton("AV"));
+    }
+
+    @Test
     public void buttonsWithoutADoublePressActAtOnce() throws Exception {
         connectStereo();
         drainActivities();
@@ -368,11 +386,15 @@ public class AppFlowTest {
         assertTrue(!a.enabled);
         assertTrue("equalizer offered", a.eqUsable());
         waitFor("equalizer read", () -> a.eqType == 1 && a.eqBands != null);
-        Thread.sleep(400);
-        assertTrue("only the EQ is asked for", !stereo.saw(0x34, 0x01, 0x81));
         Hub.send("test", s -> s.setEqualizer(AudioState.EQ_VOCAL));
         waitFor("vocal on the stereo", () -> stereo.eq == 3);
         waitFor("and back in the app", () -> a.eqType == 3);
+        // fader and balance too, as the stereo lists them
+        assertTrue(a.faderOpen() && a.balanceOpen());
+        waitFor("fader asked for", () -> stereo.saw(0x34, 0x01, 0x81));
+        Hub.send("test", s -> s.setFaderBalance(2, -3));
+        waitFor("fader/balance on the stereo", () -> stereo.fader == 2 && stereo.balance == -3);
+        waitFor("and back in the app", () -> a.fader == 2 && a.balance == -3);
     }
 
     @Test

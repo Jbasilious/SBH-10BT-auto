@@ -350,6 +350,7 @@ public final class CrpSession {
         info("Sound controls", sound.length() == 0 ? "none listed" : sound.substring(0, sound.length() - 2));
         info("Sound menu / Sound FX", (audio.audioMenu ? "yes" : "no") + " / " + (audio.soundFx ? "yes" : "no"));
         info("Preset keys", tuner.presetKeys ? "yes" : "no");
+        info("Other features", otherFeatures(spec.data));
         if (spec.data.length >= 4 && spec.u(3) > 0) maxChars = spec.u(3);
         info("Max text length", String.valueOf(maxChars));
         if (spec.data.length >= 6) {
@@ -369,6 +370,29 @@ public final class CrpSession {
             }
             info("Sources", names.toString());
         }
+    }
+
+    /**
+     * The stereo's other settings Smart Sync offers, from the device spec (bit layout from Smart Sync's
+     * DeviceSpecResponsePacketHandler), so the log shows what this stereo has.
+     */
+    static String otherFeatures(byte[] d) {
+        StringBuilder b = new StringBuilder();
+        String[][] bits = {
+                {"12", "2", "illumination"}, {"12", "4", "function settings"},
+                {"13", "3", "Sound FX"},
+                {"14", "4", "subwoofer phase"}, {"14", "5", "speaker level"}, {"14", "6", "crossover"}, {"14", "7", "listening position"},
+                {"15", "0", "time alignment"}, {"15", "1", "auto EQ"}, {"15", "6", "ALC"}, {"15", "7", "SLA"},
+                {"22", "0", "FM setting"}, {"22", "1", "BSM"}, {"22", "2", "regional"}, {"22", "3", "local"},
+                {"22", "4", "TA"}, {"22", "5", "AF"}, {"22", "6", "news"}, {"22", "7", "alarm"},
+                {"23", "1", "PTY search"},
+                {"40", "0", "Super Todoroki"}, {"40", "1", "small car TA"}, {"40", "2", "live simulation"}, {"40", "3", "karaoke"},
+        };
+        for (String[] bit : bits) {
+            int at = Integer.parseInt(bit[0]), n = Integer.parseInt(bit[1]);
+            if (at < d.length && ((d[at] >> n) & 1) == 1) b.append(bit[2]).append(", ");
+        }
+        return b.length() == 0 ? "none listed" : b.substring(0, b.length() - 2);
     }
 
     private void parseStatus(Frame status) {
@@ -504,11 +528,10 @@ public final class CrpSession {
      * sound settings to the phone. The replies arrive like notifications and update {@link #audio}.
      */
     public void requestAudioSettings() throws IOException, InterruptedException {
-        if (!isStarted() || !(audio.enabled || audio.soundFx || audio.hasEq)) return;
+        if (!isStarted() || !(audio.usable() || audio.hasEq)) return;
         send(Frame.of(0x10, 0x02, 0x81));                                   // AUDIO_SETTING_STATUS_REQUEST
         Thread.sleep(150);
         if (audio.hasEq) { send(Frame.of(0x34, 0x01, 0x80)); Thread.sleep(150); }
-        if (!audio.enabled) return;                                         // the rest needs the sound menu
         if (audio.hasFader || audio.hasBalance) { send(Frame.of(0x34, 0x01, 0x81)); Thread.sleep(150); }
         if (audio.hasSubwoofer) { send(Frame.of(0x34, 0x01, 0x82)); Thread.sleep(150); }
         if (audio.hasBassBoost) { send(Frame.of(0x34, 0x01, 0x89)); Thread.sleep(150); }

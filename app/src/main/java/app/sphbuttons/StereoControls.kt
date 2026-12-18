@@ -175,7 +175,7 @@ fun SoundControls() {
         Note("This stereo didn't list any sound settings the phone can change. Share the log from Troubleshooting so this can be looked at.")
         return
     }
-    if (!a.eqUsable() && !a.enabled) {
+    if (!a.usable()) {
         Note("The stereo isn't taking sound changes right now (it may be off, or showing a menu).")
         return
     }
@@ -193,10 +193,13 @@ fun SoundControls() {
             else if (AudioState.isCustom(a.eqType)) Note("Band levels show once the stereo reports them.")
             else if (bands != null) GraphicEq(bands, a.eqMin, a.eqMax, editable = false, height = 120.dp) // the preset's shape
         }
-        if (!a.enabled) return@Column // fader, balance and the rest need the stereo's sound menu
-        if ((a.faderOpen() || a.balanceOpen()) && a.fader != Int.MIN_VALUE) {
-            if (a.faderOpen()) LevelSlider("Fader", a.fader, a.faderMin, a.faderMax) { v -> Hub.send("Fader") { it.setFaderBalance(v, a.balance) } }
-            if (a.balanceOpen()) LevelSlider("Balance", a.balance, a.balanceMin, a.balanceMax) { v -> Hub.send("Balance") { it.setFaderBalance(a.fader, v) } }
+        if (a.faderOpen() || a.balanceOpen()) {
+            // shown even before the stereo reports the levels (centre until then), as the stereo lists them
+            val fader = if (a.fader == Int.MIN_VALUE) 0 else a.fader
+            val balance = if (a.balance == Int.MIN_VALUE) 0 else a.balance
+            Heading("Fader and balance")
+            if (a.faderOpen()) LevelSlider("Rear \u2194 front", fader, a.faderMin, a.faderMax) { v -> Hub.send("Fader") { it.setFaderBalance(v, balance) } }
+            if (a.balanceOpen()) LevelSlider("Left \u2194 right", balance, a.balanceMin, a.balanceMax) { v -> Hub.send("Balance") { it.setFaderBalance(fader, v) } }
         }
         if (a.bassBoostOpen() && a.bassBoost >= 0) {
             LevelSlider("Bass boost", a.bassBoost, a.bassMin, a.bassMax) { v -> Hub.send("Bass boost") { it.setBassBoost(v) } }

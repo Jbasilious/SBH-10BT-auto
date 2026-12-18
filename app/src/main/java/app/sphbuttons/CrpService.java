@@ -84,6 +84,7 @@ public class CrpService extends Service {
 
     /** The phone's Bluetooth is connected to the stereo (as far as this service has seen). */
     private volatile boolean stereoLinkUp;
+    private volatile int lastSource = -2;
 
     public static void start(Context c) {
         c.startForegroundService(new Intent(c, CrpService.class));
@@ -302,7 +303,20 @@ public class CrpService extends Service {
      * event), so the app can't shorten it; a double press is the faster alternative. Only buttons with a
      * double-press action wait briefly for a second press; the others act at once.
      */
+    /** Remembers which buttons this stereo has (it sends their codes); settings list those first. */
+    static void noteButton(Context c, String name) {
+        String base = baseButton(name);
+        java.util.Set<String> seen = new java.util.HashSet<>(Actions.prefs(c).getStringSet("seen_buttons", java.util.Collections.emptySet()));
+        if (seen.add(base)) Actions.prefs(c).edit().putStringSet("seen_buttons", seen).apply();
+    }
+
+    static String baseButton(String name) {
+        if ("AV".equals(name)) return "APP";
+        return name.replace("_LONG", "").replace("_DOUBLE", "");
+    }
+
     void pressed(String name) {
+        noteButton(this, name);
         String dbl = Actions.doubleOf(name);
         if (dbl != null && !"none".equals(Actions.actionFor(this, dbl))) {
             Runnable first = waitingForSecond.remove(name);
@@ -465,7 +479,20 @@ public class CrpService extends Service {
                 @Override
                 public void onSourceChanged(int source) {
                     AppLog.notifyWatchers();
-                    if (source == CrpSession.SOURCE_APP) MediaBridge.refresh();
+                    int before = lastSource;
+                    lastSource = source;
+                    if (source == CrpSession.SOURCE_APP) {
+                        MediaBridge.refresh();
+                        // The stereo's source button landed on App (the phone's music, as with Smart Sync):
+                        // play the music app. Not when coming back from reading a message aloud.
+                        if (before != CrpSession.SOURCE_TTS
+                                && Actions.prefs(CrpService.this).getBoolean("app_source_plays", true)) {
+                            main.postDelayed(() -> {
+                                String r = Actions.perform(CrpService.this, "play");
+                                AppLog.add("Stereo switched to App: " + r);
+                            }, 300);
+                        }
+                    }
                 }
 
                 @Override
