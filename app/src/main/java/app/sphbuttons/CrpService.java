@@ -503,6 +503,7 @@ public class CrpService extends Service {
                 @Override
                 public void onAudioAvailable(CrpSession s) {
                     Hub.send("Sound settings", CrpSession::requestAudioSettings);
+                    Hub.send("Stereo settings", CrpSession::requestAllSettings);
                 }
 
                 @Override
@@ -512,6 +513,7 @@ public class CrpService extends Service {
                     CarMode.onStereoConnected(CrpService.this);
                     Hub.session = started;
                     Hub.send("Sound settings", CrpSession::requestAudioSettings);
+                    Hub.send("Stereo settings", CrpSession::requestAllSettings);
                     MediaBridge.refresh();
                     if (!MediaBridge.hasAccess(CrpService.this)) {
                         AppLog.add("Tip: allow notification access so music and messages work with the stereo");
